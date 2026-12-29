@@ -1,0 +1,86 @@
+import { ProviderError, type EmailFinderProvider, type EmailFinderResult, type FinderName, type FinderPerson } from "./enrichment-types";
+import { linkedinUrl, requestJson, type FetchLike } from "./http";
+
+export const DEFAULT_FINDER_ORDER: FinderName[] = ["prospeo", "hunter"];
+
+const asEmail = (v: unknown) => (typeof v === "string" && v.trim() && !v.includes("*") ? v.trim() : null);
+
+export class ProspeoEmailFinder implements EmailFinderProvider {
+  readonly name = "prospeo";
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetcher: FetchLike = fetch,
+    private readonly timeoutMs = 30_000,
+  ) {}
+
+  async findEmail(person: FinderPerson, domain: string): Promise<EmailFinderResult> {
+    const linkedin = linkedinUrl(person.profileUrl);
+    const { status, body } = await requestJson(
+      this.fetcher,
+      "https://api.prospeo.io/enrich-person",
+      {
+        method: "POST",
+        headers: { "X-KEY": this.apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enrich_mobile: false,
+          data: { full_name: person.name, company_website: domain, ...(linkedin ? { linkedin_url: linkedin } : {}) },
+        }),
+      },
+      this.timeoutMs,
+    );
+    if (body.error === true && body.error_code === "NO_MATCH") return { email: null, raw: body };
+    if (body.error === true || status >= 400) {
+      throw new ProviderError(`prospeo HTTP ${status}: ${String(body.error_code ?? "error")}`, body);
+    }
+    const email = (body.person as { email?: { email?: unknown; revealed?: unknown } } | undefined)?.email;
+    return { email: email?.revealed === false ? null : asEmail(email?.email), raw: body };
+  }
+}
+
+export class HunterEmailFinder implements EmailFinderProvider {
+  readonly name = "hunter";
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetcher: FetchLike = fetch,
+    private readonly timeoutMs = 30_000,
+  ) {}
+
+  async findEmail(person: FinderPerson, domain: string): Promise<EmailFinderResult> {
+    const params = new URLSearchParams({ domain, full_name: person.name });
+    const linkedin = linkedinUrl(person.profileUrl);
+    if (linkedin) params.set("linkedin_handle", linkedin);
+    const { status, body } = await requestJson(
+      this.fetcher,
+      `https://api.hunter.io/v2/email-finder?${params}`,
+      { headers: { "X-API-KEY": this.apiKey } },
+      this.timeoutMs,
+    );
+    if (status === 451) return { email: null, raw: body, optedOut: true };
+    if (status === 404) return { email: null, raw: body };
+    if (status >= 400) {
+      const id = (body.errors as { id?: string }[] | undefined)?.[0]?.id ?? "error";
+      throw new ProviderError(`hunter HTTP ${status}: ${id}`, body);
+    }
+    return { email: asEmail((body.data as { email?: unknown } | undefined)?.email), raw: body };
+  }
+}
+
+type MockAnswer = string | null | Error;
+
+export class MockEmailFinder implements EmailFinderProvider {
+  calls: { name: string; domain: string }[] = [];
+  constructor(
+    readonly name: string,
+    private readonly answers: MockAnswer | Record<string, MockAnswer>,
+  ) {}
+
+  async findEmail(person: FinderPerson, domain: string): Promise<EmailFinderResult> {
+    this.calls.push({ name: person.name, domain });
+    const answer =
+      this.answers !== null && typeof this.answers === "object" && !(this.answers instanceof Error)
+        ? (this.answers[person.name] ?? null)
+        : this.answers;
+    if (answer instanceof Error) throw answer;
+    return { email: answer, raw: { mock: true, provider: this.name, email: answer } };
+  }
+}

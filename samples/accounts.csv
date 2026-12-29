@@ -1,0 +1,5 @@
+name,website,segment,source_url,source_date
+Example Protocol,HTTPS://WWW.Example-Protocol.example/docs?ref=x,web3,https://news.example/launch,2026-12-20
+Example Protocol Inc,example-protocol.example/,web3,https://news.example/repost,2026-12-21
+Broken Row,not a domain,saas,https://news.example/broken,2026-12-20
+Sample Agents,agents.sample.example,ai-agents,https://news.example/agents-funding,2026-12-22

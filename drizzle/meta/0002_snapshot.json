@@ -1,0 +1,1079 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "81d2d31d-e872-4f5c-b87c-ba236e9abd20",
+  "prevId": "affa9e72-9958-4a32-b614-a67a4814cc53",
+  "tables": {
+    "accounts": {
+      "name": "accounts",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "segment": {
+          "name": "segment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'new'"
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_date": {
+          "name": "source_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "icp_fit_score": {
+          "name": "icp_fit_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "icp_fit_reasoning": {
+          "name": "icp_fit_reasoning",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "raw_log_id": {
+          "name": "raw_log_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "accounts_domain_unique": {
+          "name": "accounts_domain_unique",
+          "columns": [
+            "domain"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "accounts_raw_log_id_provider_raw_logs_id_fk": {
+          "name": "accounts_raw_log_id_provider_raw_logs_id_fk",
+          "tableFrom": "accounts",
+          "tableTo": "provider_raw_logs",
+          "columnsFrom": [
+            "raw_log_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "accounts_domain_normalized": {
+          "name": "accounts_domain_normalized",
+          "value": "\"accounts\".\"domain\" = lower(\"accounts\".\"domain\") AND \"accounts\".\"domain\" LIKE '_%._%' AND \"accounts\".\"domain\" NOT LIKE 'www.%'"
+        },
+        "accounts_name_present": {
+          "name": "accounts_name_present",
+          "value": "length(trim(\"accounts\".\"name\")) > 0"
+        },
+        "accounts_status_valid": {
+          "name": "accounts_status_valid",
+          "value": "\"accounts\".\"status\" IN ('new', 'qualified', 'held', 'disqualified')"
+        },
+        "accounts_source_url_valid": {
+          "name": "accounts_source_url_valid",
+          "value": "(\"accounts\".\"source_url\" LIKE 'http://_%' OR \"accounts\".\"source_url\" LIKE 'https://_%')"
+        },
+        "accounts_source_date_valid": {
+          "name": "accounts_source_date_valid",
+          "value": "\"accounts\".\"source_date\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+        },
+        "accounts_checked_at_utc": {
+          "name": "accounts_checked_at_utc",
+          "value": "\"accounts\".\"checked_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        },
+        "accounts_created_at_utc": {
+          "name": "accounts_created_at_utc",
+          "value": "\"accounts\".\"created_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        },
+        "accounts_updated_at_utc": {
+          "name": "accounts_updated_at_utc",
+          "value": "\"accounts\".\"updated_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    },
+    "events": {
+      "name": "events",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "timestamp": {
+          "name": "timestamp",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "entity_type": {
+          "name": "entity_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "details": {
+          "name": "details",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "events_outcome_idx": {
+          "name": "events_outcome_idx",
+          "columns": [
+            "outcome"
+          ],
+          "isUnique": false
+        },
+        "events_run_idx": {
+          "name": "events_run_idx",
+          "columns": [
+            "run_id"
+          ],
+          "isUnique": false
+        },
+        "events_entity_idx": {
+          "name": "events_entity_idx",
+          "columns": [
+            "entity_type",
+            "entity_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "events_run_id_runs_id_fk": {
+          "name": "events_run_id_runs_id_fk",
+          "tableFrom": "events",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "events_timestamp_utc": {
+          "name": "events_timestamp_utc",
+          "value": "\"events\".\"timestamp\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        },
+        "events_entity_type_valid": {
+          "name": "events_entity_type_valid",
+          "value": "\"events\".\"entity_type\" IN ('account', 'person', 'signal', 'opportunity', 'suppression', 'run', 'export')"
+        },
+        "events_outcome_valid": {
+          "name": "events_outcome_valid",
+          "value": "\"events\".\"outcome\" IN ('created', 'updated', 'duplicate', 'suppressed', 'rejected', 'held', 'failed', 'started', 'completed')"
+        },
+        "events_action_present": {
+          "name": "events_action_present",
+          "value": "length(trim(\"events\".\"action\")) > 0"
+        },
+        "events_actor_present": {
+          "name": "events_actor_present",
+          "value": "length(trim(\"events\".\"actor\")) > 0"
+        },
+        "events_details_json": {
+          "name": "events_details_json",
+          "value": "json_valid(\"events\".\"details\")"
+        }
+      }
+    },
+    "outreach_opportunities": {
+      "name": "outreach_opportunities",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "signal_id": {
+          "name": "signal_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'held'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "outreach_opportunities_dedupe_unique": {
+          "name": "outreach_opportunities_dedupe_unique",
+          "columns": [
+            "person_id",
+            "signal_id",
+            "source_url"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "outreach_opportunities_person_id_people_id_fk": {
+          "name": "outreach_opportunities_person_id_people_id_fk",
+          "tableFrom": "outreach_opportunities",
+          "tableTo": "people",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "outreach_opportunities_signal_id_signals_id_fk": {
+          "name": "outreach_opportunities_signal_id_signals_id_fk",
+          "tableFrom": "outreach_opportunities",
+          "tableTo": "signals",
+          "columnsFrom": [
+            "signal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "outreach_opportunities_source_url_valid": {
+          "name": "outreach_opportunities_source_url_valid",
+          "value": "(\"outreach_opportunities\".\"source_url\" LIKE 'http://_%' OR \"outreach_opportunities\".\"source_url\" LIKE 'https://_%')"
+        },
+        "outreach_opportunities_status_valid": {
+          "name": "outreach_opportunities_status_valid",
+          "value": "\"outreach_opportunities\".\"status\" IN ('queued', 'held')"
+        },
+        "outreach_opportunities_created_at_utc": {
+          "name": "outreach_opportunities_created_at_utc",
+          "value": "\"outreach_opportunities\".\"created_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    },
+    "people": {
+      "name": "people",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "person_key": {
+          "name": "person_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "profile_url": {
+          "name": "profile_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "email_verification_status": {
+          "name": "email_verification_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'unchecked'"
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "people_person_key_unique": {
+          "name": "people_person_key_unique",
+          "columns": [
+            "person_key"
+          ],
+          "isUnique": true
+        },
+        "people_email_unique": {
+          "name": "people_email_unique",
+          "columns": [
+            "email"
+          ],
+          "isUnique": true
+        },
+        "people_profile_url_unique": {
+          "name": "people_profile_url_unique",
+          "columns": [
+            "profile_url"
+          ],
+          "isUnique": true
+        },
+        "people_account_idx": {
+          "name": "people_account_idx",
+          "columns": [
+            "account_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "people_account_id_accounts_id_fk": {
+          "name": "people_account_id_accounts_id_fk",
+          "tableFrom": "people",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "people_key_present": {
+          "name": "people_key_present",
+          "value": "length(trim(\"people\".\"person_key\")) > 0"
+        },
+        "people_name_present": {
+          "name": "people_name_present",
+          "value": "length(trim(\"people\".\"name\")) > 0"
+        },
+        "people_profile_url_valid": {
+          "name": "people_profile_url_valid",
+          "value": "\"people\".\"profile_url\" IS NULL OR (\"people\".\"profile_url\" LIKE 'http://_%' OR \"people\".\"profile_url\" LIKE 'https://_%')"
+        },
+        "people_email_normalized": {
+          "name": "people_email_normalized",
+          "value": "\"people\".\"email\" IS NULL OR (\"people\".\"email\" = lower(\"people\".\"email\") AND \"people\".\"email\" LIKE '_%@_%._%')"
+        },
+        "people_verification_valid": {
+          "name": "people_verification_valid",
+          "value": "\"people\".\"email_verification_status\" IN ('valid', 'catch_all', 'invalid', 'unknown', 'unchecked')"
+        },
+        "people_verification_consistent": {
+          "name": "people_verification_consistent",
+          "value": "(\"people\".\"email\" IS NULL AND \"people\".\"email_verification_status\" = 'unchecked' AND \"people\".\"verified_at\" IS NULL)\n        OR (\"people\".\"email\" IS NOT NULL AND \"people\".\"email_verification_status\" = 'unchecked' AND \"people\".\"verified_at\" IS NULL)\n        OR (\"people\".\"email\" IS NOT NULL AND \"people\".\"email_verification_status\" <> 'unchecked' AND \"people\".\"verified_at\" IS NOT NULL AND \"people\".\"verified_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z')"
+        },
+        "people_source_url_valid": {
+          "name": "people_source_url_valid",
+          "value": "(\"people\".\"source_url\" LIKE 'http://_%' OR \"people\".\"source_url\" LIKE 'https://_%')"
+        },
+        "people_checked_at_utc": {
+          "name": "people_checked_at_utc",
+          "value": "\"people\".\"checked_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    },
+    "provider_raw_logs": {
+      "name": "provider_raw_logs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "endpoint": {
+          "name": "endpoint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "query_or_domain": {
+          "name": "query_or_domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_summary_json": {
+          "name": "request_summary_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "response_json": {
+          "name": "response_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "http_status": {
+          "name": "http_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "provider_raw_logs_run_idx": {
+          "name": "provider_raw_logs_run_idx",
+          "columns": [
+            "run_id"
+          ],
+          "isUnique": false
+        },
+        "provider_raw_logs_query_idx": {
+          "name": "provider_raw_logs_query_idx",
+          "columns": [
+            "query_or_domain"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "provider_raw_logs_run_id_runs_id_fk": {
+          "name": "provider_raw_logs_run_id_runs_id_fk",
+          "tableFrom": "provider_raw_logs",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "provider_raw_logs_provider_present": {
+          "name": "provider_raw_logs_provider_present",
+          "value": "length(trim(\"provider_raw_logs\".\"provider\")) > 0"
+        },
+        "provider_raw_logs_operation_valid": {
+          "name": "provider_raw_logs_operation_valid",
+          "value": "\"provider_raw_logs\".\"operation\" IN ('discover_accounts', 'find_signals')"
+        },
+        "provider_raw_logs_request_json": {
+          "name": "provider_raw_logs_request_json",
+          "value": "json_valid(\"provider_raw_logs\".\"request_summary_json\")"
+        },
+        "provider_raw_logs_response_json": {
+          "name": "provider_raw_logs_response_json",
+          "value": "json_valid(\"provider_raw_logs\".\"response_json\")"
+        },
+        "provider_raw_logs_created_at_utc": {
+          "name": "provider_raw_logs_created_at_utc",
+          "value": "\"provider_raw_logs\".\"created_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    },
+    "runs": {
+      "name": "runs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'running'"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_count": {
+          "name": "created_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "duplicate_count": {
+          "name": "duplicate_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "rejected_count": {
+          "name": "rejected_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "suppressed_count": {
+          "name": "suppressed_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "runs_kind_valid": {
+          "name": "runs_kind_valid",
+          "value": "\"runs\".\"kind\" IN ('csv_import', 'demo_seed', 'discovery', 'enrichment')"
+        },
+        "runs_status_valid": {
+          "name": "runs_status_valid",
+          "value": "\"runs\".\"status\" IN ('running', 'completed', 'failed')"
+        },
+        "runs_started_at_utc": {
+          "name": "runs_started_at_utc",
+          "value": "\"runs\".\"started_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        },
+        "runs_ended_at_utc": {
+          "name": "runs_ended_at_utc",
+          "value": "\"runs\".\"ended_at\" IS NULL OR \"runs\".\"ended_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        },
+        "runs_counts_non_negative": {
+          "name": "runs_counts_non_negative",
+          "value": "\"runs\".\"created_count\" >= 0 AND \"runs\".\"duplicate_count\" >= 0 AND \"runs\".\"rejected_count\" >= 0 AND \"runs\".\"suppressed_count\" >= 0"
+        }
+      }
+    },
+    "signals": {
+      "name": "signals",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "signal_key": {
+          "name": "signal_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "signal_type": {
+          "name": "signal_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "signal_date": {
+          "name": "signal_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "evidence_kind": {
+          "name": "evidence_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "fit_score": {
+          "name": "fit_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "timing_score": {
+          "name": "timing_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "strength_score": {
+          "name": "strength_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "source_score": {
+          "name": "source_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "total_score": {
+          "name": "total_score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "why_now": {
+          "name": "why_now",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "raw_log_id": {
+          "name": "raw_log_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "signals_signal_key_unique": {
+          "name": "signals_signal_key_unique",
+          "columns": [
+            "signal_key"
+          ],
+          "isUnique": true
+        },
+        "signals_dedupe_unique": {
+          "name": "signals_dedupe_unique",
+          "columns": [
+            "account_id",
+            "source_url",
+            "signal_type"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "signals_account_id_accounts_id_fk": {
+          "name": "signals_account_id_accounts_id_fk",
+          "tableFrom": "signals",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "signals_raw_log_id_provider_raw_logs_id_fk": {
+          "name": "signals_raw_log_id_provider_raw_logs_id_fk",
+          "tableFrom": "signals",
+          "tableTo": "provider_raw_logs",
+          "columnsFrom": [
+            "raw_log_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "signals_key_present": {
+          "name": "signals_key_present",
+          "value": "length(trim(\"signals\".\"signal_key\")) > 0"
+        },
+        "signals_type_present": {
+          "name": "signals_type_present",
+          "value": "length(trim(\"signals\".\"signal_type\")) > 0"
+        },
+        "signals_description_present": {
+          "name": "signals_description_present",
+          "value": "length(trim(\"signals\".\"description\")) > 0"
+        },
+        "signals_source_url_valid": {
+          "name": "signals_source_url_valid",
+          "value": "(\"signals\".\"source_url\" LIKE 'http://_%' OR \"signals\".\"source_url\" LIKE 'https://_%')"
+        },
+        "signals_signal_date_valid": {
+          "name": "signals_signal_date_valid",
+          "value": "\"signals\".\"signal_date\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+        },
+        "signals_checked_at_utc": {
+          "name": "signals_checked_at_utc",
+          "value": "\"signals\".\"checked_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    },
+    "suppression": {
+      "name": "suppression",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "added_by": {
+          "name": "added_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "suppression_type_value_unique": {
+          "name": "suppression_type_value_unique",
+          "columns": [
+            "type",
+            "value"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "suppression_type_valid": {
+          "name": "suppression_type_valid",
+          "value": "\"suppression\".\"type\" IN ('domain', 'email')"
+        },
+        "suppression_value_normalized": {
+          "name": "suppression_value_normalized",
+          "value": "length(trim(\"suppression\".\"value\")) > 0 AND \"suppression\".\"value\" = lower(\"suppression\".\"value\")"
+        },
+        "suppression_reason_present": {
+          "name": "suppression_reason_present",
+          "value": "length(trim(\"suppression\".\"reason\")) > 0"
+        },
+        "suppression_added_by_present": {
+          "name": "suppression_added_by_present",
+          "value": "length(trim(\"suppression\".\"added_by\")) > 0"
+        },
+        "suppression_created_at_utc": {
+          "name": "suppression_created_at_utc",
+          "value": "\"suppression\".\"created_at\" GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9][0-9][0-9]Z'"
+        }
+      }
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}
