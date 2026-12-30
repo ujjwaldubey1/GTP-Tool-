@@ -2,6 +2,7 @@ import { syncSuppressionFromBrain } from "../brain/loader";
 import { getStore } from "../db";
 import { blockOutcome, type SendBlock } from "../db/outbound";
 import { UNSUBSCRIBE_LINE } from "../domain/constants";
+import { overlayWorkspaceSecrets } from "../security/crypto";
 import { DryRunSendProvider, getSendProvider, isLiveSendEnabled, readSendCap } from "./providers";
 import type { OutboundOptions, SendProvider, SendResult } from "./types";
 
@@ -17,7 +18,7 @@ export type SendOptions = OutboundOptions & {
 export async function sendApprovedDraft(draftId: number, options: SendOptions = {}): Promise<SendResult> {
   const repo = options.repo ?? getStore().repo;
   const actor = options.actor ?? (process.env.GTM_OPERATOR?.trim() || "operator");
-  const env = options.env ?? process.env;
+  const env = overlayWorkspaceSecrets(options.env ?? process.env, { repo, env: options.env ?? process.env });
   const maxPerDay = readSendCap(env.MAX_SENDS_PER_DAY);
 
   const block = (code: SendBlock, detail: string): SendResult => {

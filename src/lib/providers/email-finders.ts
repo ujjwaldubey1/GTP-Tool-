@@ -1,4 +1,4 @@
-import { isSharedInbox } from "../enrichment/waterfall";
+import { isSharedInbox } from "../enrichment/shared-inbox";
 import { ProviderError, type EmailFinderProvider, type EmailFinderResult, type FinderName, type FinderPerson } from "./enrichment-types";
 import { linkedinUrl, requestJson, splitPersonName, type FetchLike } from "./http";
 

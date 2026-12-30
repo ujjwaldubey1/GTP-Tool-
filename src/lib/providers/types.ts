@@ -29,6 +29,7 @@ export type RunOptions = {
   budget: CallBudget;
   caps: ProviderCaps;
   now?: Date;
+  forceRefresh?: boolean;
 };
 
 export type DiscoveryOptions = RunOptions & {

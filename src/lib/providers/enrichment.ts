@@ -12,6 +12,7 @@ import { createExaClient } from "./exa";
 import { ExaPeopleProvider, MockPeopleProvider } from "./exa-people";
 import { FallbackPeopleProvider, HunterDomainSearchPeopleProvider } from "./hunter-people";
 import type { PeopleDiscoveryProvider } from "./enrichment-types";
+import { resolveProviderEnv } from "../security/runtime-env";
 
 export const DEFAULT_ENRICHMENT_CAPS: EnrichmentCaps = { maxEnrichmentsPerRun: 10, maxPeoplePerAccount: 3, minSignalScore: 60 };
 export const ENRICHMENT_CEILINGS = { maxEnrichmentsPerRun: 50, maxPeoplePerAccount: 10 };
@@ -26,6 +27,7 @@ function readInt(raw: string | undefined, fallback: number, min: number, max: nu
 }
 
 export function loadEnrichmentConfig(env: Record<string, string | undefined> = process.env): EnrichmentConfig {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const order = (env.EMAIL_FINDER_ORDER?.trim() || DEFAULT_FINDER_ORDER.join(","))
     .split(",")
     .map((s) => s.trim().toLowerCase())

@@ -1,4 +1,5 @@
 import type { FetchLike } from "../providers/http";
+import { resolveProviderEnv } from "../security/runtime-env";
 import type { InboundNotification, InboundNotifierProvider, NotificationResult } from "./types";
 
 type Env = Record<string, string | undefined>;
@@ -52,6 +53,7 @@ export class SlackWebhookNotifier implements InboundNotifierProvider {
 }
 
 export function getInboundNotifier(env: Env = process.env): InboundNotifierProvider {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const url = env.SLACK_INBOUND_WEBHOOK_URL?.trim();
   return url ? new SlackWebhookNotifier(url) : new DryRunSlackNotifier();
 }

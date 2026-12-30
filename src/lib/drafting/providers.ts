@@ -4,6 +4,7 @@ import { z } from "zod";
 import { DRAFT_LIMITS } from "../domain/constants";
 import { claimCore, countWords, findBannedPhrases, findProducts, maskUrls, splitSentences } from "./text";
 import type { DraftCandidate, DraftGeneratorProvider, DraftRequest, ResearchBrief } from "./types";
+import { resolveProviderEnv } from "../security/runtime-env";
 
 export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-6";
 export const DEFAULT_OPENAI_MODEL = "gpt-6.1-terra";
@@ -143,6 +144,7 @@ export function readDraftCap(value: string | number | undefined): number {
 const KEY_VARS = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" } as const;
 
 export function loadDraftConfig(env: Record<string, string | undefined> = process.env): DraftConfig {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const provider = (env.DRAFT_PROVIDER?.trim().toLowerCase() || "dry-run") as DraftProviderName;
   if (!["dry-run", "anthropic", "openai"].includes(provider)) throw new Error(`Unknown DRAFT_PROVIDER "${provider}". Use dry-run, anthropic or openai.`);
   const maxDraftsPerRun = readDraftCap(env.MAX_DRAFTS_PER_RUN);
@@ -152,6 +154,7 @@ export function loadDraftConfig(env: Record<string, string | undefined> = proces
 }
 
 export function getDraftProvider(env: Record<string, string | undefined> = process.env): DraftGeneratorProvider {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const config = loadDraftConfig(env);
   if (config.provider === "dry-run") return new DeterministicDraftProvider();
   if (config.missingKey) throw new Error(`Missing ${config.missingKey} in .env.local. Set DRAFT_PROVIDER=dry-run for zero-spend drafts.`);

@@ -455,3 +455,28 @@ Status: complete, awaiting operator review.
 - `npm test`: 171 passed (166 existing, 5 Step 9).
 - `npm run build`: succeeded. Routes include `/onboarding`.
 - Browser: dashboard title `GTM Agent`, created `review-devtools` from `/onboarding`, new workspace showed 0 accounts and 1 suppression, switching back to Default Workspace restored the original account list.
+
+## Step 10: pre-filter, cache, BYOK, costs (2026-12-30)
+
+Status: complete, awaiting operator review.
+
+### Decisions
+
+- Free pre-filter in `src/lib/enrichment/prefilter.ts` runs syntax, disposable domain, shared inbox, then MX lookup before any paid verifier. `ENOTFOUND`/`ENODATA` fail closed as `invalid`. `ETIMEOUT`/`ESERVFAIL` fail open and log `prefilter_dns_timeout`.
+- Vitest never uses live DNS: tests inject a mock `DnsResolver`. When `VITEST` is set and no resolver is passed, a stub MX record is returned. Dry-run enrichment skips MX so `.example` fixture domains stay usable.
+- `enrichment_cache` is unique on `(workspace_id, cache_kind, normalized_key)` with TTL `ENRICHMENT_CACHE_TTL_DAYS` (default 30). Live `findSignals`, `findPeople`, `findEmail` and `verifyEmail` read the cache first unless `forceRefresh` is set. Dry-run paths log `dry_run` and skip cache writes so existing Step 3–4 rerun tests keep calling fixture providers.
+- Finder cache keys include the finder name so a miss from Provider A cannot hide a hit from Provider B.
+- BYOK secrets are AES-256-GCM (`v1.iv.tag.ciphertext`) keyed by `APP_ENCRYPTION_KEY`. Missing or invalid keys refuse storage. Status APIs return only `{ configured, source, last4 }`. Runtime order is workspace BYOK, then `.env.local`, then dry-run.
+- `api_usage_logs` records `paid_call`, `cache_hit`, `prefilter_saved` and `dry_run` with estimated and saved USD. Unit costs live in `src/lib/costs/rates.ts`.
+- `GET /api/health` reports `encryptionConfigured` and per-key `providerSources` (`byok` | `env` | `dry-run`) without secret values.
+- Settings & Costs is a dashboard tab. Save is disabled while `APP_ENCRYPTION_KEY` is unset. Auth remains deferred to Step 15.
+
+### Verification
+
+- `npm run db:migrate`: applied `0010_cache_byok_costs` to `data/gtm.db`. Tables `enrichment_cache`, `workspace_secrets` and `api_usage_logs` exist.
+- `npm run lint`: exit 0.
+- `npm run typecheck`: exit 0.
+- `npm test`: 176 passed (171 existing, 5 Step 10).
+- `npm run build`: succeeded.
+- Browser: Settings & Costs showed the encryption banner, Env badges with masked last4, $0 KPIs, and Purge Expired Cache reported `Purged 0 expired cache rows.` Workspace tab still listed accounts. `GET /api/health` returned `encryptionConfigured: false` and env sources for Exa, Hunter and ZeroBounce.
+- Vitest used mock DNS and mock verifiers only. No live paid API or live DNS calls were made.

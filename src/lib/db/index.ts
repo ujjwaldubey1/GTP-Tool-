@@ -22,6 +22,9 @@ export type {
   Signal,
   Suppression,
   Workspace,
+  EnrichmentCacheRow,
+  WorkspaceSecretRow,
+  ApiUsageLog,
 } from "./schema";
 
 export { DEMO_DB_PATH, SANDBOX_DB_PATH };
@@ -74,7 +77,7 @@ const globalStore = globalThis as typeof globalThis & { __gtmStore?: Store };
 
 export function getStore(): Store {
   const current = globalStore.__gtmStore;
-  if (current && typeof current.repo.listWorkspaces !== "function") {
+  if (current && (typeof current.repo.listWorkspaces !== "function" || typeof current.repo.listApiUsageLogs !== "function")) {
     try {
       current.close();
     } catch {

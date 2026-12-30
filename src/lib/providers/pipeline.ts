@@ -1,3 +1,6 @@
+import { getCachedLookup, setCachedLookup } from "../cache/enrichment-cache";
+import { exaSearchCostUsd } from "../costs/rates";
+import { recordApiUsage } from "../costs/tracker";
 import type { Account, Context, Signal } from "../db";
 import { EVIDENCE_KINDS, LIMITS, NO_LINK_NO_SIGNAL, SIGNAL_TYPES, type SignalType } from "../domain/constants";
 import { normalizeDate, normalizeDomain, normalizeSignalType, normalizeUrl } from "../domain/normalize";
@@ -248,13 +251,37 @@ export abstract class BaseSignalProvider implements SignalProvider {
       return report("rejected", reason);
     }
 
-    const call = await callProvider(this.name, this.buildRequest(stored, now), options, this.secrets);
-    if (!call.ok) return report(call.status, call.reason, call.rawLogId);
+    const cached = getCachedLookup<FoundSignal[]>(repo, "domain_signals", stored.domain, { forceRefresh: options.forceRefresh, now: options.now, actor: options.actor });
+    let found: FoundSignal[];
+    let rawLogId: number | null = null;
+    if (cached.hit) {
+      found = cached.payload;
+      recordApiUsage(repo, {
+        runId: options.runId,
+        provider: this.name,
+        operation: "domain_signals",
+        outcome: "cache_hit",
+        savedCostUsd: exaSearchCostUsd("deep"),
+        actor: options.actor,
+      });
+    } else {
+      const call = await callProvider(this.name, this.buildRequest(stored, now), options, this.secrets);
+      if (!call.ok) return report(call.status, call.reason, call.rawLogId);
 
-    const parsed = parseOrFail(this.name, "find_signals", call.rawLogId, options, () => this.parse(call.raw));
-    if (!parsed.ok) return report("failed", parsed.reason, call.rawLogId);
-
-    let found = parsed.value;
+      const parsed = parseOrFail(this.name, "find_signals", call.rawLogId, options, () => this.parse(call.raw));
+      if (!parsed.ok) return report("failed", parsed.reason, call.rawLogId);
+      found = parsed.value;
+      rawLogId = call.rawLogId;
+      setCachedLookup(repo, { cacheKind: "domain_signals", normalizedKey: stored.domain, providerName: this.name, payload: found }, { now: options.now, actor: options.actor });
+      recordApiUsage(repo, {
+        runId: options.runId,
+        provider: this.name,
+        operation: "domain_signals",
+        outcome: "paid_call",
+        estimatedCostUsd: exaSearchCostUsd("deep"),
+        actor: options.actor,
+      });
+    }
     if (found.length > MAX_SIGNALS_PER_LOOKUP) {
       repo.recordDecision(
         { entityType: "run", entityId: options.runId, action: "cap_reached", outcome: "held", reason: `signal cap of ${MAX_SIGNALS_PER_LOOKUP} reached`, details: { cap: "MAX_SIGNALS_PER_LOOKUP", limit: MAX_SIGNALS_PER_LOOKUP, returned: found.length } },
@@ -273,7 +300,7 @@ export abstract class BaseSignalProvider implements SignalProvider {
         repo.recordRejection("signal", "signal.create", result.reason, ctx, {
           domain: stored.domain,
           provider: this.name,
-          rawLogId: call.rawLogId,
+          rawLogId,
           signalType: raw.signalType,
           sourceUrl: raw.sourceUrl,
           signalDate: raw.signalDate,
@@ -292,7 +319,7 @@ export abstract class BaseSignalProvider implements SignalProvider {
         now,
       });
       const saved = repo.createSignal(
-        { accountId: stored.id, ...s, rawLogId: call.rawLogId, score: { ...score, whyNow: buildWhyNow(s) } },
+        { accountId: stored.id, ...s, rawLogId, score: { ...score, whyNow: buildWhyNow(s) } },
         ctx,
       );
       return {
@@ -304,6 +331,6 @@ export abstract class BaseSignalProvider implements SignalProvider {
         record: saved.record,
       };
     });
-    return report("ok", `${items.length} signals processed`, call.rawLogId, items);
+    return report("ok", `${items.length} signals processed`, rawLogId, items);
   }
 }

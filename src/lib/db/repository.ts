@@ -57,6 +57,7 @@ import {
 } from "../domain/validation";
 import { getActiveWorkspaceId, runWithWorkspace } from "../workspace/context";
 import type { Connection, Db, Tx } from "./client";
+import { createCostsRepository } from "./costs";
 import { createInboundRepository } from "./inbound";
 import { createProductionRepository } from "./production";
 import { createOutboundRepository } from "./outbound";
@@ -1338,6 +1339,7 @@ export function createRepository(connection: Connection) {
     ...createOutboundRepository({ db, mutate, writeEvent, findPersonSuppression }),
     ...createInboundRepository({ db, mutate, writeEvent }),
     ...createProductionRepository({ db, mutate }),
+    ...createCostsRepository({ db, mutate }),
     createAccount,
     updateAccount,
     recordQualification,

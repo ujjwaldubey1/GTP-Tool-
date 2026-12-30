@@ -1,5 +1,6 @@
 import Exa from "exa-js";
 import { normalizeUrl } from "../domain/normalize";
+import { resolveProviderEnv } from "../security/runtime-env";
 
 export type PrefillResult =
   | { ok: true; tagline: string; description: string; sourceUrl: string }
@@ -7,6 +8,7 @@ export type PrefillResult =
 
 /** Optional Exa page read. Manual onboarding still works when the key is unset. */
 export async function prefillFromUrl(url: string, env: Record<string, string | undefined> = process.env): Promise<PrefillResult> {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const sourceUrl = normalizeUrl(url);
   if (!sourceUrl) return { ok: false, error: "Enter a valid http(s) website URL." };
   const apiKey = env.EXA_API_KEY?.trim();

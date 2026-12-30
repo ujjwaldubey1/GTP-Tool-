@@ -6,6 +6,7 @@ import { getStore, isTestDataset } from "@/lib/db";
 import { loadDraftsView } from "@/lib/drafting/view";
 import { loadInboundView } from "@/lib/inbound/view";
 import { loadProductionView } from "@/lib/production/view";
+import { loadSettingsView } from "@/lib/costs/view";
 import { loadOutboundView } from "@/lib/outbound/view";
 import { getBounceHealth } from "@/lib/enrichment/bounce-health";
 import { isQualifiedForEnrichment } from "@/lib/enrichment/waterfall";
@@ -71,6 +72,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
       outbound={loadOutboundView(repo, drafts.drafts, isTestDataset(path))}
       inbound={loadInboundView(repo, isTestDataset(path))}
       production={loadProductionView(repo)}
+      settings={loadSettingsView(repo)}
       initialTab={typeof tab === "string" ? tab : undefined}
     />
   );

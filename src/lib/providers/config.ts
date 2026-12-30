@@ -1,3 +1,4 @@
+import { resolveProviderEnv } from "../security/runtime-env";
 import type { CallBudget, ProviderCaps, ProviderConfig, ProviderName } from "./types";
 
 export const DEFAULT_CAPS: ProviderCaps = { maxCallsPerRun: 10, maxAccountsPerDiscovery: 15 };
@@ -15,6 +16,7 @@ function readCap(raw: string | undefined, fallback: number, ceiling: number): nu
 }
 
 export function loadProviderConfig(env: Record<string, string | undefined> = process.env): ProviderConfig {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   const provider = (env.GTM_PROVIDER?.trim() || "exa") as ProviderName;
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown GTM_PROVIDER "${provider}"`);
   return {

@@ -1,6 +1,11 @@
 import { inspectBrain } from "../brain/loader";
 import { getStore, type Repository } from "../db";
 import { isLiveSendEnabled } from "../outbound/providers";
+import { isEncryptionConfigured, listWorkspaceSecretStatuses, overlayWorkspaceSecrets, providerSource } from "../security/crypto";
+import { BYOK_KEY_NAMES } from "../security/keys";
+import { getActiveWorkspaceId } from "../workspace/context";
+
+export type ProviderActiveSource = "byok" | "env" | "dry-run";
 
 export type HealthReport = {
   status: "ok" | "degraded";
@@ -8,6 +13,8 @@ export type HealthReport = {
   db: { reachable: boolean };
   brain: { valid: boolean; validFiles: number; totalFiles: number; invalidFiles: string[] };
   liveSend: boolean;
+  encryptionConfigured: boolean;
+  providerSources: Record<(typeof BYOK_KEY_NAMES)[number], ProviderActiveSource>;
   integrations: {
     exaConfigured: boolean;
     hunterConfigured: boolean;
@@ -20,8 +27,22 @@ export type HealthReport = {
 };
 
 export function checkHealth(options: { repo?: Repository; brainDir?: string; env?: Record<string, string | undefined> } = {}): HealthReport {
-  const env = options.env ?? process.env;
+  let repo: Repository | undefined = options.repo;
+  try {
+    repo ??= getStore().repo;
+  } catch {
+    repo = options.repo;
+  }
+  const baseEnv = options.env ?? process.env;
+  const env = repo ? overlayWorkspaceSecrets(baseEnv, { repo, env: baseEnv }) : baseEnv;
   const has = (name: string) => !!env[name]?.trim();
+  const statuses = repo ? listWorkspaceSecretStatuses(getActiveWorkspaceId(), { repo, env: baseEnv }) : [];
+  const providerSources = Object.fromEntries(
+    BYOK_KEY_NAMES.map((keyName) => {
+      const status = statuses.find((row) => row.keyName === keyName);
+      return [keyName, status ? providerSource(status) : has(keyName) ? (baseEnv[keyName]?.trim() ? "env" : "byok") : "dry-run"];
+    }),
+  ) as HealthReport["providerSources"];
 
   let reachable = false;
   try {
@@ -45,6 +66,8 @@ export function checkHealth(options: { repo?: Repository; brainDir?: string; env
     db: { reachable },
     brain: { valid, validFiles: files.length - invalidFiles.length, totalFiles: 6, invalidFiles },
     liveSend: isLiveSendEnabled(env),
+    encryptionConfigured: isEncryptionConfigured(baseEnv),
+    providerSources,
     integrations: {
       exaConfigured: has("EXA_API_KEY"),
       hunterConfigured: has("HUNTER_API_KEY"),

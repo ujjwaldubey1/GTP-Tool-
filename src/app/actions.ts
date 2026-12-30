@@ -27,7 +27,10 @@ import { getProviders, loadProviderConfig, providerReady, type DiscoveryReport, 
 import { LIMITS, type Outcome, type SuppressionType } from "@/lib/domain/constants";
 import { importAccountsCsv, type ImportReport } from "@/lib/import/accounts-csv";
 import { runMondayLoop } from "@/lib/production/monday-run";
-import { applyActiveWorkspaceFromCookie, setActiveWorkspaceCookie } from "@/lib/workspace/context";
+import { applyActiveWorkspaceFromCookie, getActiveWorkspaceId, setActiveWorkspaceCookie } from "@/lib/workspace/context";
+import { purgeExpiredCache } from "@/lib/cache/enrichment-cache";
+import { clearWorkspaceSecret, saveWorkspaceSecret } from "@/lib/security/crypto";
+import { isByokKeyName } from "@/lib/security/keys";
 import { prefillFromUrl } from "@/lib/workspace/prefill";
 import { createWorkspaceWithBrain, switchWorkspace, WorkspaceError, type CreateWorkspaceInput } from "@/lib/workspace/service";
 
@@ -404,4 +407,39 @@ export async function runMondayDryRunAction(): Promise<OutboundActionResult> {
 export async function loadEventsAction(outcome: Outcome | "all"): Promise<EventLogEntry[]> {
   const { repo } = getStore();
   return repo.listEvents(outcome === "all" ? { limit: 100 } : { outcome, limit: 100 });
+}
+
+export async function saveWorkspaceSecretAction(keyName: string, value: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { repo } = await readyStore();
+    if (!isByokKeyName(keyName)) return { ok: false, error: "Unsupported key name." };
+    saveWorkspaceSecret(getActiveWorkspaceId(), keyName, value, { repo, actor: operator() });
+    revalidatePath("/");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not save key." };
+  }
+}
+
+export async function clearWorkspaceSecretAction(keyName: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { repo } = await readyStore();
+    if (!isByokKeyName(keyName)) return { ok: false, error: "Unsupported key name." };
+    clearWorkspaceSecret(getActiveWorkspaceId(), keyName, { repo, actor: operator() });
+    revalidatePath("/");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not clear key." };
+  }
+}
+
+export async function purgeExpiredCacheAction(): Promise<{ ok: true; purged: number } | { ok: false; error: string }> {
+  try {
+    const { repo } = await readyStore();
+    const purged = purgeExpiredCache(repo, { actor: operator() });
+    revalidatePath("/");
+    return { ok: true, purged };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not purge cache." };
+  }
 }

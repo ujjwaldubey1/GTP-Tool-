@@ -1,6 +1,7 @@
 import { SEND_LIMITS, UNSUBSCRIBE_LINE } from "../domain/constants";
 import { normalizeEmail } from "../domain/normalize";
 import { requestJson, type FetchLike } from "../providers/http";
+import { resolveProviderEnv } from "../security/runtime-env";
 import type { OutboundEmail, SendProvider } from "./types";
 
 type Env = Record<string, string | undefined>;
@@ -71,5 +72,6 @@ export class ResendSendProvider implements SendProvider {
 }
 
 export function getSendProvider(env: Env = process.env): SendProvider {
+  env = env === process.env && !process.env.VITEST ? resolveProviderEnv(env) : env;
   return isLiveSendEnabled(env) ? new ResendSendProvider(env) : new DryRunSendProvider();
 }

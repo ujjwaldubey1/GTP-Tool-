@@ -9,20 +9,13 @@ import {
   type EnrichmentProviders,
   type VerificationVerdict,
 } from "../providers/enrichment-types";
+import { guardedFindEmail, guardedFindPeople, guardedVerifyEmail } from "./guarded";
+import type { DnsResolver } from "./prefilter";
+import { isSharedInbox, SHARED_INBOXES } from "./shared-inbox";
 
-export { getContactability };
-
-export const SHARED_INBOXES = new Set([
-  "info", "hello", "support", "admin", "contact", "sales", "security", "team", "hi", "noreply",
-  "no-reply", "help", "office", "billing", "press", "careers", "jobs", "marketing", "enquiries", "inquiries",
-]);
+export { getContactability, isSharedInbox, SHARED_INBOXES };
 
 const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "outlook.com", "live.com", "icloud.com", "proton.me", "protonmail.com", "aol.com"]);
-
-export function isSharedInbox(email: string): boolean {
-  const local = email.trim().toLowerCase().split("@")[0].split("+")[0];
-  return SHARED_INBOXES.has(local);
-}
 
 export function isQualifiedForEnrichment(account: Account, signals: Signal[], minSignalScore: number): { ok: boolean; reason: string } {
   if (account.status === "held" || account.status === "disqualified") return { ok: false, reason: `account is ${account.status}` };
@@ -50,6 +43,9 @@ export type EnrichOptions = {
   /** Share a run and budget across several accounts. */
   runId?: number;
   budget?: EnrichmentBudget;
+  forceRefresh?: boolean;
+  now?: Date;
+  dnsResolver?: DnsResolver;
 };
 
 export type PersonEnrichment = {
@@ -164,7 +160,14 @@ export async function enrichAccountContacts(accountId: number, options: EnrichOp
   try {
     let found;
     try {
-      found = await providers.people.findPeople(account, { maxPeople: caps.maxPeoplePerAccount });
+      found = await guardedFindPeople(providers.people, account, caps.maxPeoplePerAccount, {
+        repo,
+        runId,
+        actor,
+        now: options.now,
+        forceRefresh: options.forceRefresh,
+        dryRun: providers.dryRun,
+      });
     } catch (error) {
       const info = errorInfo(error);
       const discovery = attempt(null, "people_discovery", providers.people.name, "error", info.message, info.raw);
@@ -269,11 +272,12 @@ type Log = (stage: EnrichmentStage, provider: string, status: AttemptStatus, sum
 async function enrichPerson(
   person: Person,
   account: Account,
-  { repo, providers }: EnrichOptions,
+  { repo, providers, forceRefresh, now, dnsResolver, actor }: EnrichOptions,
   budget: EnrichmentBudget,
   ctx: Context,
   log: Log,
 ): Promise<PersonEnrichment["outcome"]> {
+  const guards = { repo, runId: ctx.runId, actor: actor ?? ctx.actor, now, forceRefresh, dryRun: providers.dryRun, dnsResolver };
   if (person.emailVerificationStatus === "valid") {
     log("email_finder", "waterfall", "skipped", "already has a valid email");
     return "skipped";
@@ -303,7 +307,7 @@ async function enrichPerson(
   for (const finder of hit ? [] : providers.finders) {
     let result;
     try {
-      result = await finder.findEmail({ name: person.name, title: person.title, profileUrl: person.profileUrl }, account.domain);
+      result = await guardedFindEmail(finder, { name: person.name, title: person.title, profileUrl: person.profileUrl }, account.domain, guards);
     } catch (error) {
       const info = errorInfo(error);
       log("email_finder", finder.name, "error", info.message, info.raw);
@@ -348,9 +352,13 @@ async function enrichPerson(
 
   let verdict: VerificationVerdict;
   try {
-    const result = await providers.verifier.verifyEmail(hit.email);
+    const result = await guardedVerifyEmail(providers.verifier, hit.email, guards);
     verdict = VERDICTS.includes(result.status) ? result.status : "unknown";
-    log("email_verifier", providers.verifier.name, "hit", `${hit.email}: ${verdict}`, result.raw, verdict);
+    if (result.prefilter) {
+      log("email_verifier", "prefilter", "skipped", `${hit.email}: ${result.prefilter}`, result.raw, "invalid");
+    } else {
+      log("email_verifier", result.cached ? "cache" : providers.verifier.name, "hit", `${hit.email}: ${verdict}`, result.raw, verdict);
+    }
   } catch (error) {
     const info = errorInfo(error);
     log("email_verifier", providers.verifier.name, "error", info.message, info.raw);

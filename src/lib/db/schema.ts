@@ -625,6 +625,76 @@ export const weeklyMetrics = sqliteTable(
   ],
 );
 
+export const CACHE_KINDS = ["domain_signals", "domain_people", "email_finder", "email_verify"] as const;
+export type CacheKind = (typeof CACHE_KINDS)[number];
+
+export const API_USAGE_OUTCOMES = ["paid_call", "cache_hit", "prefilter_saved", "dry_run"] as const;
+export type ApiUsageOutcome = (typeof API_USAGE_OUTCOMES)[number];
+
+export const enrichmentCache = sqliteTable(
+  "enrichment_cache",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    cacheKind: text("cache_kind", { enum: CACHE_KINDS }).notNull(),
+    normalizedKey: text("normalized_key").notNull(),
+    providerName: text("provider_name").notNull(),
+    payloadJson: text("payload_json", { mode: "json" }).$type<unknown>().notNull(),
+    fetchedAt: text("fetched_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("enrichment_cache_key_unique").on(t.workspaceId, t.cacheKind, t.normalizedKey),
+    check("enrichment_cache_kind_valid", oneOf(t.cacheKind, CACHE_KINDS)),
+    check("enrichment_cache_key_present", nonBlank(t.normalizedKey)),
+    check("enrichment_cache_provider_present", nonBlank(t.providerName)),
+    check("enrichment_cache_payload_json", sql`json_valid(${t.payloadJson})`),
+    check("enrichment_cache_fetched_at_utc", utcTimestamp(t.fetchedAt)),
+    check("enrichment_cache_expires_at_utc", utcTimestamp(t.expiresAt)),
+  ],
+);
+
+export const workspaceSecrets = sqliteTable(
+  "workspace_secrets",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    keyName: text("key_name").notNull(),
+    encryptedValue: text("encrypted_value").notNull(),
+    last4: text("last4").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspace_secrets_key_unique").on(t.workspaceId, t.keyName),
+    check("workspace_secrets_key_present", nonBlank(t.keyName)),
+    check("workspace_secrets_encrypted_present", nonBlank(t.encryptedValue)),
+    check("workspace_secrets_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const apiUsageLogs = sqliteTable(
+  "api_usage_logs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    runId: integer("run_id").references(() => runs.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull(),
+    operation: text("operation").notNull(),
+    outcome: text("outcome", { enum: API_USAGE_OUTCOMES }).notNull(),
+    estimatedCostUsd: real("estimated_cost_usd").notNull().default(0),
+    savedCostUsd: real("saved_cost_usd").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("api_usage_logs_workspace_idx").on(t.workspaceId, t.createdAt),
+    check("api_usage_logs_provider_present", nonBlank(t.provider)),
+    check("api_usage_logs_operation_present", nonBlank(t.operation)),
+    check("api_usage_logs_outcome_valid", oneOf(t.outcome, API_USAGE_OUTCOMES)),
+    check("api_usage_logs_costs_valid", sql`${t.estimatedCostUsd} >= 0 AND ${t.savedCostUsd} >= 0`),
+    check("api_usage_logs_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
 export const events = sqliteTable(
   "events",
   {
@@ -669,4 +739,7 @@ export type Reply = typeof replies.$inferSelect;
 export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type WeeklyMetrics = typeof weeklyMetrics.$inferSelect;
 export type InboundLead = typeof inboundLeads.$inferSelect;
+export type EnrichmentCacheRow = typeof enrichmentCache.$inferSelect;
+export type WorkspaceSecretRow = typeof workspaceSecrets.$inferSelect;
+export type ApiUsageLog = typeof apiUsageLogs.$inferSelect;
 export type EventLogEntry = typeof events.$inferSelect;

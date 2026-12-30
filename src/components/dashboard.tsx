@@ -12,6 +12,8 @@ import { SentPanel } from "@/components/sent-panel";
 import { InboundPanel } from "@/components/inbound-panel";
 import type { InboundView } from "@/lib/inbound/view";
 import { OpsPanel } from "@/components/ops-panel";
+import { SettingsPanel } from "@/components/settings-panel";
+import type { SettingsView } from "@/lib/costs/view";
 import type { ProductionView } from "@/lib/production/view";
 import type { OutboundView } from "@/lib/outbound/view";
 import type { DraftsView } from "@/lib/drafting/view";
@@ -68,6 +70,7 @@ type Props = {
   outbound: OutboundView;
   inbound: InboundView;
   production: ProductionView;
+  settings: SettingsView;
   initialTab?: string;
 };
 
@@ -79,10 +82,11 @@ const TABS = [
   { id: "sent", label: "Sent & Replies" },
   { id: "inbound", label: "Inbound" },
   { id: "ops", label: "Weekly & Ops" },
+  { id: "settings", label: "Settings & Costs" },
   { id: "brain", label: "Brain" },
 ] as const;
 
-export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, initialTab }: Props) {
+export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, settings, initialTab }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(TABS.find((t) => t.id === initialTab)?.id ?? "workspace");
   const [reasonsId, setReasonsId] = useState<number | null>(null);
   const [enriching, setEnriching] = useState(false);
@@ -204,6 +208,7 @@ export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPa
         {tab === "sent" && <SentPanel view={outbound} bounce={bounce} />}
         {tab === "inbound" && <InboundPanel view={inbound} />}
         {tab === "ops" && <OpsPanel view={production} />}
+        {tab === "settings" && <SettingsPanel view={settings} />}
         {tab === "qualification" && <QualificationPanel accounts={accounts} minScore={minScore} onOpen={setReasonsId} />}
         <div hidden={tab !== "workspace"} className="grid gap-4">
         <div className="flex flex-wrap gap-1.5" aria-label="Provider status">
