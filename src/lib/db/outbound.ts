@@ -2,6 +2,7 @@ import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { NON_HUMAN_APPROVERS, UNSUBSCRIBE_LINE, type ApprovalDecision, type EntityType, type Outcome, type ReplyOutcome, type SendMode } from "../domain/constants";
 import { nowUtc } from "../domain/normalize";
 import { idSchema } from "../domain/validation";
+import { getActiveWorkspaceId } from "../workspace/context";
 import type { Db, Tx } from "./client";
 import type { Context } from "./repository";
 import {
@@ -50,12 +51,13 @@ export type SendCheck =
   | { ok: false; code: SendBlock; detail: string };
 
 export function createOutboundRepository({ db, mutate, writeEvent, findPersonSuppression }: OutboundDeps) {
-  const draftById = (t: Reader, id: number) => t.select().from(drafts).where(eq(drafts.id, id)).get() ?? null;
-  const approvalFor = (t: Reader, draftId: number) => t.select().from(approvals).where(eq(approvals.draftId, draftId)).get() ?? null;
-  const sendFor = (t: Reader, draftId: number) => t.select().from(sends).where(eq(sends.draftId, draftId)).get() ?? null;
-  const accountById = (t: Reader, id: number) => t.select().from(accounts).where(eq(accounts.id, id)).get() ?? null;
-  const personById = (t: Reader, id: number | null) => (id === null ? null : (t.select().from(people).where(eq(people.id, id)).get() ?? null));
-  const sendsOn = (t: Reader, day: string) => t.select({ n: count() }).from(sends).where(sql`substr(${sends.sentAt}, 1, 10) = ${day}`).get()?.n ?? 0;
+  const ws = () => getActiveWorkspaceId();
+  const draftById = (t: Reader, id: number) => t.select().from(drafts).where(and(eq(drafts.id, id), eq(drafts.workspaceId, ws()))).get() ?? null;
+  const approvalFor = (t: Reader, draftId: number) => t.select().from(approvals).where(and(eq(approvals.draftId, draftId), eq(approvals.workspaceId, ws()))).get() ?? null;
+  const sendFor = (t: Reader, draftId: number) => t.select().from(sends).where(and(eq(sends.draftId, draftId), eq(sends.workspaceId, ws()))).get() ?? null;
+  const accountById = (t: Reader, id: number) => t.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.workspaceId, ws()))).get() ?? null;
+  const personById = (t: Reader, id: number | null) => (id === null ? null : (t.select().from(people).where(and(eq(people.id, id), eq(people.workspaceId, ws()))).get() ?? null));
+  const sendsOn = (t: Reader, day: string) => t.select({ n: count() }).from(sends).where(and(eq(sends.workspaceId, ws()), sql`substr(${sends.sentAt}, 1, 10) = ${day}`)).get()?.n ?? 0;
 
   function eligibility(t: Reader, draft: Draft): { ok: true; account: Account; person: Person; email: string } | { ok: false; code: SendBlock; detail: string } {
     const account = accountById(t, draft.accountId);
@@ -115,6 +117,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
       const approval = tx
         .insert(approvals)
         .values({
+          workspaceId: ws(),
           draftId: draft.id,
           decision: input.decision,
           approverName: input.approverName.trim(),
@@ -157,6 +160,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
       const send = tx
         .insert(sends)
         .values({
+          workspaceId: ws(),
           draftId: result.draft.id,
           runId: ctx.runId,
           providerName: input.providerName,
@@ -211,7 +215,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
         log({ outcome, details: { reason: `${code}: ${detail}`, code, sendId: input.sendId } });
         return { ok: false as const, code, detail };
       };
-      const send = tx.select().from(sends).where(eq(sends.id, idSchema.parse(input.sendId))).get();
+      const send = tx.select().from(sends).where(and(eq(sends.id, idSchema.parse(input.sendId)), eq(sends.workspaceId, ws()))).get();
       if (!send) return refuse("not_found", "send not found");
       if (send.status === "failed") return refuse("not_sent", "this send failed");
       const draft = draftById(tx, send.draftId)!;
@@ -223,7 +227,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
       const now = nowUtc();
       const reply = tx
         .insert(replies)
-        .values({ sendId: send.id, accountId: draft.accountId, personId: person.id, outcome: input.outcome, notes: input.notes, receivedAt: input.receivedAt, loggedAt: now })
+        .values({ workspaceId: ws(), sendId: send.id, accountId: draft.accountId, personId: person.id, outcome: input.outcome, notes: input.notes, receivedAt: input.receivedAt, loggedAt: now })
         .returning()
         .get();
 
@@ -231,9 +235,9 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
       let invalidated: string | null = null;
       if (input.outcome === "opt_out") {
         const email = send.recipientEmail;
-        const found = tx.select().from(suppression).where(and(eq(suppression.type, "email"), eq(suppression.value, email))).get();
+        const found = tx.select().from(suppression).where(and(eq(suppression.workspaceId, ws()), eq(suppression.type, "email"), eq(suppression.value, email))).get();
         if (!found) {
-          const entry = tx.insert(suppression).values({ type: "email", value: email, reason: "opt_out", addedBy: "reply_loop", createdAt: now }).returning().get();
+          const entry = tx.insert(suppression).values({ workspaceId: ws(), type: "email", value: email, reason: "opt_out", addedBy: "reply_loop", createdAt: now }).returning().get();
           writeEvent(tx, ctx, { entityType: "suppression", entityId: entry.id, action: "suppression.add", outcome: "created", details: { reason: `suppressed email ${email}`, type: "email", value: email, suppressionReason: "opt_out", addedBy: "reply_loop" } });
         }
         suppressed = email;
@@ -254,15 +258,15 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
   return {
     getDraft: (id: number) => draftById(db, idSchema.parse(id)),
     getApproval: (draftId: number) => approvalFor(db, idSchema.parse(draftId)),
-    getSend: (id: number) => db.select().from(sends).where(eq(sends.id, idSchema.parse(id))).get() ?? null,
+    getSend: (id: number) => db.select().from(sends).where(and(eq(sends.id, idSchema.parse(id)), eq(sends.workspaceId, ws()))).get() ?? null,
     getSendForDraft: (draftId: number) => sendFor(db, idSchema.parse(draftId)),
-    listApprovals: () => db.select().from(approvals).orderBy(desc(approvals.id)).all(),
-    listSends: () => db.select().from(sends).orderBy(desc(sends.id)).all(),
+    listApprovals: () => db.select().from(approvals).where(eq(approvals.workspaceId, ws())).orderBy(desc(approvals.id)).all(),
+    listSends: () => db.select().from(sends).where(eq(sends.workspaceId, ws())).orderBy(desc(sends.id)).all(),
     listReplies: (sendId?: number) => {
       const q = db.select().from(replies);
-      return (sendId === undefined ? q : q.where(eq(replies.sendId, idSchema.parse(sendId)))).orderBy(desc(replies.receivedAt), desc(replies.id)).all();
+      return (sendId === undefined ? q.where(eq(replies.workspaceId, ws())) : q.where(and(eq(replies.workspaceId, ws()), eq(replies.sendId, idSchema.parse(sendId))))).orderBy(desc(replies.receivedAt), desc(replies.id)).all();
     },
-    listOutboundDrafts: () => db.select().from(drafts).where(inArray(drafts.status, ["approved", "sent"])).orderBy(drafts.id).all(),
+    listOutboundDrafts: () => db.select().from(drafts).where(and(eq(drafts.workspaceId, ws()), inArray(drafts.status, ["approved", "sent"]))).orderBy(drafts.id).all(),
     countSendsToday: () => sendsOn(db, nowUtc().slice(0, 10)),
     checkSend: (draftId: number, maxPerDay: number) => check(db, idSchema.parse(draftId), maxPerDay, nowUtc()),
     recordApproval,

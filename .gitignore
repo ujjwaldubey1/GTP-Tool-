@@ -36,6 +36,7 @@ yarn-error.log*
 
 # local databases, exports and secrets
 /data/
+/gtm-brain/workspaces/
 *.db
 *.db-wal
 *.db-shm

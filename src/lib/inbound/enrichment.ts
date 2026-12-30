@@ -28,7 +28,7 @@ export const INBOUND_SCHEMA: ExaSearchOptions["outputSchema"] = {
 };
 
 const PROMPT =
-  "Identify the company that owns the given domain for Knox Labs, a security company offering smart contract scanning, penetration testing and secure code review. " +
+  "Identify the company that owns the given domain for the active workspace product. " +
   "Report only facts stated in the search results. List a language, chain or framework only if a source names it for this company. " +
   "Include at most one recent dated event: a contract deployment, launch or funding, security hiring, security incident, leadership post or new security leader. " +
   "If the company cannot be identified, return empty strings.";

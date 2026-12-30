@@ -22,7 +22,7 @@ export async function submitInbound(email: string): Promise<InboundResponse> {
   }
 }
 
-export function InboundForm() {
+export function InboundForm({ productName = "GTM Agent", tagline }: { productName?: string; tagline?: string | null }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,8 +44,8 @@ export function InboundForm() {
       <div className="w-full max-w-md">
         <div className="mb-8 flex items-center gap-2.5">
           <span aria-hidden className="size-2.5 rounded-sm bg-primary" />
-          <span className="text-sm font-semibold tracking-tight">Knox Labs</span>
-          <span className="text-xs text-muted-foreground">Security that holds.</span>
+          <span className="text-sm font-semibold tracking-tight">{productName}</span>
+          {tagline ? <span className="text-xs text-muted-foreground">{tagline}</span> : null}
         </div>
 
         {done ? (
@@ -55,14 +55,14 @@ export function InboundForm() {
             </span>
             <h1 className="text-lg font-semibold tracking-tight">Request received</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              A member of the Knox Labs team will review your request and follow up at <span className="font-mono text-foreground break-all">{done}</span>.
+              A member of the {productName} team will review your request and follow up at <span className="font-mono text-foreground break-all">{done}</span>.
             </p>
           </div>
         ) : (
           <>
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">Knox Labs — Request a Security Brief</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-balance">{productName} — Request a brief</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              Leave your work email. We&apos;ll look at your public footprint and follow up with where a security review would help.
+              Leave your work email. We&apos;ll look at your public footprint and follow up with where {productName} would help.
             </p>
             <form onSubmit={submit} className="mt-6 flex flex-col gap-2 sm:flex-row">
               <Input

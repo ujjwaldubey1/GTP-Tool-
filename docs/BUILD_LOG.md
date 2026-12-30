@@ -428,3 +428,30 @@ Status: implemented and tested with mocked HTTP. Live paid calls were not made i
 - `npm test`: 166 passed (157 existing, 9 Hunter/ZeroBounce).
 - `npm run build`: succeeded.
 - Vitest used mocked `fetch` only. No live Hunter or ZeroBounce calls were made.
+
+## Step 9: GTM Agent rebrand, workspaces, onboarding (2026-12-30)
+
+Status: complete, awaiting operator review.
+
+### Decisions
+
+- UI titles, metadata, inbound copy and default labels use **GTM Agent**, or the active workspace `product_name`. Default `gtm-brain/*.md` still holds the original workspace rules, including its verified claims.
+- Migration `drizzle/0009_workspaces.sql` creates `workspaces` and `workspace_state`, seeds `default` / `Default Workspace` / `GTM Agent`, adds `workspace_id TEXT NOT NULL DEFAULT 'default'` to core tables, and rebuilds uniqueness as `(workspace_id, domain)`, `(workspace_id, type, value)` and `(workspace_id, week_start)`.
+- SQLite cannot drop a unique constraint in place, so `0009` drops the old unique indexes and creates composite ones. Existing `'default'` rows stay in place.
+- Suppression and opportunity insert triggers now match `s.workspace_id = NEW.workspace_id`.
+- `getActiveWorkspaceId()` reads AsyncLocalStorage, then `GTM_WORKSPACE_ID`, then persisted `workspace_state`, then `default`. The cookie `gtm_workspace` is applied on dashboard, inbound and workspace actions. Auth in Step 15 plugs into this one resolver.
+- Non-default brains live in `gtm-brain/workspaces/<slug>/`. Slugs must match `/^[a-z0-9-]+$/`. The folder is gitignored.
+- Proof URLs are any https link without credentials or a port, so a new workspace can cite its own site. Coming-soon and do-not-pitch terms are read from that workspace's `proof.md` `coming_soon` and `voice.md` `never_pitch`.
+- `validateDraft` still reports `coming_soon_product` for existing tests and also reports `do_not_pitch_violation`.
+- `workspace_created` is logged with entity type `brain` because the events CHECK list does not include `workspace`.
+- Product onboarding can prefill a tagline from Exa when `EXA_API_KEY` is set. A missing page or unset key stays manual. Prefill never writes proof claims.
+- No login, signup or OAuth was added.
+
+### Verification
+
+- `npm run db:migrate`: applied `0009_workspaces` to `data/gtm.db`.
+- `npm run lint`: exit 0.
+- `npm run typecheck`: exit 0.
+- `npm test`: 171 passed (166 existing, 5 Step 9).
+- `npm run build`: succeeded. Routes include `/onboarding`.
+- Browser: dashboard title `GTM Agent`, created `review-devtools` from `/onboarding`, new workspace showed 0 accounts and 1 suppression, switching back to Default Workspace restored the original account list.

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Knox Labs GTM",
-  description: "Local GTM state and logs",
+  title: "GTM Agent",
+  description: "Multi-workspace GTM state, rules and drafts",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

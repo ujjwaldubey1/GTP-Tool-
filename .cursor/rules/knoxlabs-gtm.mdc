@@ -1,9 +1,9 @@
 ---
-description: Fixed Knox Labs product facts, GTM architecture and data rules
+description: GTM Agent product facts, multi-workspace architecture and data rules
 alwaysApply: true
 ---
 
-# Knox Labs GTM
+# GTM Agent
 
 Stable context only. Record changing progress and decisions in `docs/BUILD_LOG.md`.
 
@@ -15,27 +15,26 @@ Stable context only. Record changing progress and decisions in `docs/BUILD_LOG.m
 - Fix data quality first, then automate existing processes, then build new plays.
 - Every piece of prospect data should carry its public evidence.
 - UI should be fast, minimal, keyboard-friendly and easy to scan.
-- Never invent test results, customer data or Knox Labs claims.
+- Never invent test results, customer data or product claims.
 
 ## Product facts
 
-- Knox Labs (https://www.knoxlabs.io/) is "the security lab behind Web5 Audit". Tagline: "Security that holds."
-- It helps teams secure software, agents, cloud and on-chain systems.
-- Live: Web5 Audit (https://audit.web5.nexus/), an AI smart contract scanner for Solidity, Rust, Move and 10+ languages. Returns severity-graded findings, suggested fixes and PDF reports.
-- Services: penetration testing, secure code review, continuous detection, incident response, frontend protection, post-quantum security.
-- Coming soon, never pitch as available: Site Guard, Agent Shield, Ops Hub.
-- Buyer hypotheses: Web3 teams shipping smart contracts, especially before mainnet or token launch; startups shipping fast-built web apps and AI agents; fintech and SaaS teams needing security testing.
-- Signal hypotheses: new contract deployment or GitHub repo, launch or funding announcement, smart contract or security hiring, relevant public security incident, new CTO or security lead.
+- The app is **GTM Agent**. UI titles, metadata and default labels use that name, or the active workspace `product_name`.
+- Each workspace owns six short rule files: `icp.md`, `signals.md`, `personas.md`, `proof.md`, `voice.md`, `suppression.md`.
+- The default workspace keeps those files in `gtm-brain/`. Other slugs live in `gtm-brain/workspaces/<slug>/`.
+- Proof claims must carry a real https URL or an explicit `TODO` marker. Never invent proof.
+- Do-not-pitch and coming-soon terms come from the active workspace brain (`never_pitch`, `coming_soon`) and `workspaces.do_not_pitch_json`. Never pitch unreleased features.
+- Auth is deferred. `getActiveWorkspaceId()` is the single resolver and defaults to `default`.
 
 ## Architecture
 
-1. State and logs: dedupe keys, outcomes and history, owned locally.
+1. State and logs: dedupe keys, outcomes and history, owned locally and scoped by `workspace_id`.
 2. Data and routing: Exa for search, signal discovery and enrichment; waterfall contact enrichment and email verification.
-3. Context brain: `gtm-brain/` with `icp.md`, `signals.md`, `personas.md`, `proof.md`, `voice.md`, `suppression.md`.
+3. Context brain: per-workspace `gtm-brain` files.
 4. Coding agent: plans, filters, runs scripts and drafts.
 5. Outbound and CRM: a named person approves every send; replies and revenue are logged.
 
-Later: inbound speed-to-lead, then a scheduled Monday run and weekly metrics.
+Later: inbound speed-to-lead, then a scheduled Monday run and weekly metrics. Auth comes last.
 
 Exa plan: Exa Search with deep or deep-reasoning and an `outputSchema` for list building and enrichment; Exa Monitors for scheduled signals sent to webhooks.
 
@@ -45,6 +44,7 @@ Stack: Next.js App Router, strict TypeScript, Tailwind, shadcn/ui, Drizzle ORM. 
 
 - Every account, person and signal carries a unique key, a source link and a date.
 - The normalized company domain is the account key. Keep meaningful subdomains; strip only a leading `www.`.
+- Account, people, suppression and weekly-metric uniqueness is scoped by `workspace_id`.
 - Lowercase emails before comparing.
 - No link, no signal: reject any signal without a valid http(s) source URL or a valid signal date.
 - Outreach opportunity dedupe key: (person identifier, signal, source URL).

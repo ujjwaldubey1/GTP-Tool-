@@ -64,6 +64,13 @@
       "when": 1798556719796,
       "tag": "0008_production",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798620000000,
+      "tag": "0009_workspaces",
+      "breakpoints": true
     }
   ]
 }

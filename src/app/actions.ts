@@ -27,9 +27,47 @@ import { getProviders, loadProviderConfig, providerReady, type DiscoveryReport, 
 import { LIMITS, type Outcome, type SuppressionType } from "@/lib/domain/constants";
 import { importAccountsCsv, type ImportReport } from "@/lib/import/accounts-csv";
 import { runMondayLoop } from "@/lib/production/monday-run";
+import { applyActiveWorkspaceFromCookie, setActiveWorkspaceCookie } from "@/lib/workspace/context";
+import { prefillFromUrl } from "@/lib/workspace/prefill";
+import { createWorkspaceWithBrain, switchWorkspace, WorkspaceError, type CreateWorkspaceInput } from "@/lib/workspace/service";
 
 function operator(): string {
   return process.env.GTM_OPERATOR?.trim() || "operator";
+}
+
+async function readyStore() {
+  const store = getStore();
+  await applyActiveWorkspaceFromCookie();
+  return store;
+}
+
+export async function switchWorkspaceAction(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { repo } = await readyStore();
+    switchWorkspace(id, { repo });
+    await setActiveWorkspaceCookie(id);
+    revalidatePath("/");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not switch workspace." };
+  }
+}
+
+export async function createWorkspaceAction(input: CreateWorkspaceInput): Promise<{ ok: true; slug: string } | { ok: false; error: string }> {
+  try {
+    const { repo } = await readyStore();
+    const created = createWorkspaceWithBrain(input, { repo, actor: operator() });
+    await setActiveWorkspaceCookie(created.id);
+    revalidatePath("/");
+    revalidatePath("/onboarding");
+    return { ok: true, slug: created.slug };
+  } catch (error) {
+    return { ok: false, error: error instanceof WorkspaceError || error instanceof Error ? error.message : "Could not create workspace." };
+  }
+}
+
+export async function prefillWorkspaceAction(url: string) {
+  return prefillFromUrl(url);
 }
 
 export type ImportActionResult = { ok: true; report: ImportReport } | { ok: false; error: string };

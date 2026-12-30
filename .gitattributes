@@ -1,1 +1,2 @@
 gtm-brain/*.md text eol=lf
+gtm-brain/workspaces/**/*.md text eol=lf

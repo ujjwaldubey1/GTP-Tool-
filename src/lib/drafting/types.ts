@@ -67,6 +67,7 @@ export type CheckId =
   | "sentence_count_exceeded"
   | "banned_phrase"
   | "coming_soon_product"
+  | "do_not_pitch_violation"
   | "missing_company"
   | "missing_signal"
   | "signal_url_mismatch"

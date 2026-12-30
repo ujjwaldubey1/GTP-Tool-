@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getStore, type Context, type Repository } from "../db";
+import { DEFAULT_WORKSPACE_ID, getActiveWorkspaceId, isWorkspaceSlug } from "../workspace/context";
 import { BRAIN_FILES, isBrainFile, type BrainFileName } from "./files";
 import { parseBrainFile, type BrainData, type BrainFile } from "./schemas";
 
-export type BrainOptions = { dir?: string; repo?: Repository; actor?: string; runId?: number | null };
+export type BrainOptions = { dir?: string; workspaceId?: string; repo?: Repository; actor?: string; runId?: number | null };
+export type BrainRef = string | Pick<BrainOptions, "dir" | "workspaceId">;
 
 export type Brain = {
   icp: BrainData<"icp.md">;
@@ -25,9 +27,30 @@ export class BrainError extends Error {
   }
 }
 
-export function brainDir(dir?: string): string {
+export function brainRoot(dir?: string): string {
   const custom = dir ?? process.env.GTM_BRAIN_DIR?.trim();
   return custom ? path.resolve(/*turbopackIgnore: true*/ custom) : path.join(process.cwd(), "gtm-brain");
+}
+
+/** Default workspace stays in `gtm-brain/`. Other slugs live in `gtm-brain/workspaces/<slug>/`. */
+export function workspaceBrainDir(workspaceId: string, root?: string): string {
+  if (!isWorkspaceSlug(workspaceId)) throw new BrainError(["invalid workspace slug"]);
+  const base = brainRoot(root);
+  if (workspaceId === DEFAULT_WORKSPACE_ID) return base;
+  const parent = path.join(base, "workspaces");
+  const target = path.join(parent, workspaceId);
+  if (path.dirname(target) !== parent) throw new BrainError(["invalid workspace brain path"]);
+  return target;
+}
+
+export function brainDir(dir?: string, workspaceId?: string): string {
+  if (dir) return path.resolve(/*turbopackIgnore: true*/ dir);
+  return workspaceBrainDir(workspaceId ?? getActiveWorkspaceId());
+}
+
+function resolveBrainRef(ref?: BrainRef): { dir?: string; workspaceId?: string } {
+  if (typeof ref === "string") return { workspaceId: ref };
+  return ref ?? {};
 }
 
 export function hashContent(content: string): string {
@@ -57,8 +80,9 @@ function readFile<F extends BrainFileName>(dir: string, filename: F): BrainFile<
   return result.file;
 }
 
-export function loadBrain(options: Pick<BrainOptions, "dir"> = {}): Brain {
-  const dir = brainDir(options.dir);
+export function loadBrain(options: BrainRef = {}): Brain {
+  const ref = resolveBrainRef(options);
+  const dir = brainDir(ref.dir, ref.workspaceId);
   const files = {} as Brain["files"];
   const errors: string[] = [];
   for (const filename of BRAIN_FILES) {
@@ -86,8 +110,9 @@ export function loadBrain(options: Pick<BrainOptions, "dir"> = {}): Brain {
 export type BrainFileView = { filename: BrainFileName; content: string; hash: string; errors: string[] };
 
 /** Reads every file for the editor, including invalid ones. */
-export function inspectBrain(options: Pick<BrainOptions, "dir"> = {}): BrainFileView[] {
-  const dir = brainDir(options.dir);
+export function inspectBrain(options: BrainRef = {}): BrainFileView[] {
+  const ref = resolveBrainRef(options);
+  const dir = brainDir(ref.dir, ref.workspaceId);
   return BRAIN_FILES.map((filename) => {
     try {
       const content = readRaw(dir, filename);
@@ -119,7 +144,7 @@ export function saveBrainFile(filename: string, content: string, options: BrainO
   const result = parseBrainFile(filename, content);
   if (!result.ok) return reject(result.errors);
 
-  const dir = brainDir(options.dir);
+  const dir = brainDir(options.dir, options.workspaceId);
   let target: string;
   let previous: string;
   try {
@@ -164,7 +189,7 @@ export function syncSuppressionFromBrain(options: BrainOptions = {}): { added: s
   const { repo, ctx } = context(options);
   let entries: BrainData<"suppression.md">["entries"];
   try {
-    entries = readFile(brainDir(options.dir), "suppression.md").data.entries;
+    entries = readFile(brainDir(options.dir, options.workspaceId), "suppression.md").data.entries;
   } catch (error) {
     repo.logFailure(ctx, "brain", "suppression.sync", error);
     throw error;

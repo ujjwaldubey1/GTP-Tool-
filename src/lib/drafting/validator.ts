@@ -51,8 +51,9 @@ export function validateDraft(candidate: DraftCandidate, brief: ResearchBrief, b
   const banned = findBannedPhrases(all, [...new Set([...voice.bannedPhrases, ...brief.voice.bannedPhrases])]);
   check("banned_phrase", "no banned phrases", banned.length === 0, banned.length ? `found ${banned.map((b) => `"${b}"`).join(", ")}` : "none found");
 
-  const products = findProducts(all, [...new Set([...voice.neverPitch, ...brief.voice.neverPitch])]);
+  const products = findProducts(all, [...new Set([...voice.neverPitch, ...brief.voice.neverPitch, ...brain.proof.coming_soon, ...brain.voice.never_pitch])]);
   check("coming_soon_product", "no coming-soon products", products.length === 0, products.length ? `mentions ${products.join(", ")}` : "none found");
+  check("do_not_pitch_violation", "do not pitch", products.length === 0, products.length ? `mentions ${products.join(", ")}` : "none found");
 
   const first = sentences[0] ?? "";
   const namesCompany = (text: string) => hasWords(text, brief.company.name) || hasWords(text, brief.company.domain);

@@ -55,6 +55,7 @@ import {
   type SignalInput,
   type SuppressionInput,
 } from "../domain/validation";
+import { getActiveWorkspaceId, runWithWorkspace } from "../workspace/context";
 import type { Connection, Db, Tx } from "./client";
 import { createInboundRepository } from "./inbound";
 import { createProductionRepository } from "./production";
@@ -70,6 +71,8 @@ import {
   runs,
   signals,
   suppression,
+  workspaceState,
+  workspaces,
   type Account,
   type Draft,
   type EnrichmentAttempt,
@@ -80,6 +83,7 @@ import {
   type Run,
   type Signal,
   type Suppression,
+  type Workspace,
 } from "./schema";
 
 export type Context = { actor: string; runId?: number | null };
@@ -145,11 +149,13 @@ function errorMessage(error: unknown): string {
 
 export function createRepository(connection: Connection) {
   const { db } = connection;
+  const ws = () => getActiveWorkspaceId();
 
   function writeEvent(target: Reader, ctx: Context, event: EventInput): EventLogEntry {
     return target
       .insert(events)
       .values({
+        workspaceId: ws(),
         timestamp: nowUtc(),
         runId: event.runId ?? ctx.runId ?? null,
         entityType: event.entityType,
@@ -168,7 +174,7 @@ export function createRepository(connection: Connection) {
     const runId = idSchema.safeParse(ctx?.runId);
     try {
       const runExists =
-        runId.success && db.select({ id: runs.id }).from(runs).where(eq(runs.id, runId.data)).get();
+        runId.success && db.select({ id: runs.id }).from(runs).where(and(eq(runs.id, runId.data), eq(runs.workspaceId, ws()))).get();
       writeEvent(
         db,
         { actor: actor.success ? actor.data : "unknown", runId: runExists ? runId.data : null },
@@ -233,7 +239,7 @@ export function createRepository(connection: Connection) {
       target
         .select()
         .from(suppression)
-        .where(and(eq(suppression.type, "domain"), inArray(suppression.value, domainAndParents(domain))))
+        .where(and(eq(suppression.workspaceId, ws()), eq(suppression.type, "domain"), inArray(suppression.value, domainAndParents(domain))))
         .get() ?? null
     );
   }
@@ -243,7 +249,7 @@ export function createRepository(connection: Connection) {
       target
         .select()
         .from(suppression)
-        .where(and(eq(suppression.type, "email"), eq(suppression.value, email)))
+        .where(and(eq(suppression.workspaceId, ws()), eq(suppression.type, "email"), eq(suppression.value, email)))
         .get() ?? findDomainSuppression(target, emailDomain(email))
     );
   }
@@ -265,17 +271,17 @@ export function createRepository(connection: Connection) {
 
   function accountById(target: Reader, id: number | null): Account | null {
     if (id === null) return null;
-    return target.select().from(accounts).where(eq(accounts.id, id)).get() ?? null;
+    return target.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.workspaceId, ws()))).get() ?? null;
   }
 
   function personById(target: Reader, id: number | null): Person | null {
     if (id === null) return null;
-    return target.select().from(people).where(eq(people.id, id)).get() ?? null;
+    return target.select().from(people).where(and(eq(people.id, id), eq(people.workspaceId, ws()))).get() ?? null;
   }
 
   function signalById(target: Reader, id: number | null): Signal | null {
     if (id === null) return null;
-    return target.select().from(signals).where(eq(signals.id, id)).get() ?? null;
+    return target.select().from(signals).where(and(eq(signals.id, id), eq(signals.workspaceId, ws()))).get() ?? null;
   }
 
   // ---------- accounts ----------
@@ -293,7 +299,7 @@ export function createRepository(connection: Connection) {
       if (domain) {
         const blocked = findDomainSuppression(tx, domain);
         if (blocked) {
-          const existing = tx.select().from(accounts).where(eq(accounts.domain, domain)).get();
+          const existing = tx.select().from(accounts).where(and(eq(accounts.workspaceId, ws()), eq(accounts.domain, domain))).get();
           return finish<Account>(log, "suppressed", null, suppressedReason(blocked), info, existing?.id);
         }
       }
@@ -304,7 +310,7 @@ export function createRepository(connection: Connection) {
       }
       const data = parsed.data;
 
-      const existing = tx.select().from(accounts).where(eq(accounts.domain, data.website)).get();
+      const existing = tx.select().from(accounts).where(and(eq(accounts.workspaceId, ws()), eq(accounts.domain, data.website))).get();
       if (existing) {
         return finish(log, "duplicate", existing, `account ${existing.domain} already exists`, {
           ...info,
@@ -317,6 +323,7 @@ export function createRepository(connection: Connection) {
       const record = tx
         .insert(accounts)
         .values({
+          workspaceId: ws(),
           domain: data.website,
           name: data.name,
           segment: data.segment,
@@ -414,14 +421,14 @@ export function createRepository(connection: Connection) {
 
   function listAccounts(query: { search?: string } = {}): Account[] {
     const { search } = accountQuerySchema.parse(query);
-    if (!search) return db.select().from(accounts).orderBy(desc(accounts.id)).all();
+    if (!search) return db.select().from(accounts).where(eq(accounts.workspaceId, ws())).orderBy(desc(accounts.id)).all();
     const pattern = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const match = (col: typeof accounts.domain | typeof accounts.name | typeof accounts.segment) =>
       sql`${col} LIKE ${pattern} ESCAPE '\\'`;
     return db
       .select()
       .from(accounts)
-      .where(or(match(accounts.domain), match(accounts.name), match(accounts.segment)))
+      .where(and(eq(accounts.workspaceId, ws()), or(match(accounts.domain), match(accounts.name), match(accounts.segment))))
       .orderBy(desc(accounts.id))
       .all();
   }
@@ -429,7 +436,7 @@ export function createRepository(connection: Connection) {
   function getAccountByDomain(domain: string): Account | null {
     const key = normalizeDomain(domain);
     if (!key) return null;
-    return db.select().from(accounts).where(eq(accounts.domain, key)).get() ?? null;
+    return db.select().from(accounts).where(and(eq(accounts.workspaceId, ws()), eq(accounts.domain, key))).get() ?? null;
   }
 
   /** The only entry point later layers should use to pick accounts for processing. */
@@ -437,7 +444,7 @@ export function createRepository(connection: Connection) {
     return db
       .select()
       .from(accounts)
-      .where(inArray(accounts.status, ["new", "qualified"]))
+      .where(and(eq(accounts.workspaceId, ws()), inArray(accounts.status, ["new", "qualified"])))
       .orderBy(accounts.id)
       .all()
       .filter(
@@ -475,9 +482,9 @@ export function createRepository(connection: Connection) {
 
       const matches = new Map<number, Person>();
       const collect = (rows: Person[]) => rows.forEach((row) => matches.set(row.id, row));
-      collect(tx.select().from(people).where(eq(people.personKey, personKey)).all());
-      if (data.profileUrl) collect(tx.select().from(people).where(eq(people.profileUrl, data.profileUrl)).all());
-      if (data.email) collect(tx.select().from(people).where(eq(people.email, data.email)).all());
+      collect(tx.select().from(people).where(and(eq(people.workspaceId, ws()), eq(people.personKey, personKey))).all());
+      if (data.profileUrl) collect(tx.select().from(people).where(and(eq(people.workspaceId, ws()), eq(people.profileUrl, data.profileUrl))).all());
+      if (data.email) collect(tx.select().from(people).where(and(eq(people.workspaceId, ws()), eq(people.email, data.email))).all());
       collect(
         tx
           .select()
@@ -515,6 +522,7 @@ export function createRepository(connection: Connection) {
       const record = tx
         .insert(people)
         .values({
+          workspaceId: ws(),
           personKey,
           accountId: account.id,
           name: data.name,
@@ -538,7 +546,7 @@ export function createRepository(connection: Connection) {
 
   function listPeople(accountId?: number): Person[] {
     const query = db.select().from(people);
-    return (accountId === undefined ? query : query.where(eq(people.accountId, idSchema.parse(accountId))))
+    return (accountId === undefined ? query.where(eq(people.workspaceId, ws())) : query.where(and(eq(people.workspaceId, ws()), eq(people.accountId, idSchema.parse(accountId)))))
       .orderBy(people.id)
       .all();
   }
@@ -578,7 +586,7 @@ export function createRepository(connection: Connection) {
       if (!parsed.success) return finish<Person>(log, "rejected", null, describeIssues(parsed.error), {}, person?.id);
       if (!person) return finish<Person>(log, "rejected", null, "person not found");
       const data = parsed.data;
-      const profileTaken = data.profileUrl ? tx.select().from(people).where(eq(people.profileUrl, data.profileUrl)).get() : null;
+      const profileTaken = data.profileUrl ? tx.select().from(people).where(and(eq(people.workspaceId, ws()), eq(people.profileUrl, data.profileUrl))).get() : null;
       const record = tx
         .update(people)
         .set({
@@ -611,7 +619,7 @@ export function createRepository(connection: Connection) {
       if (person.emailVerificationStatus === "valid") {
         return finish(log, "duplicate", person, "existing valid email kept");
       }
-      const owner = tx.select().from(people).where(eq(people.email, data.email)).get();
+      const owner = tx.select().from(people).where(and(eq(people.workspaceId, ws()), eq(people.email, data.email))).get();
       if (owner && owner.id !== person.id) {
         return finish<Person>(log, "rejected", null, "email already belongs to another person", {}, person.id);
       }
@@ -666,6 +674,7 @@ export function createRepository(connection: Connection) {
         .insert(enrichmentAttempts)
         .values({
           ...data,
+          workspaceId: ws(),
           runId: ctx.runId,
           verdict: data.verdict ?? null,
           rawResponse: data.rawResponse ?? null,
@@ -691,6 +700,7 @@ export function createRepository(connection: Connection) {
 
   function listAttempts(filter: { personId?: number; accountId?: number; runId?: number } = {}): EnrichmentAttempt[] {
     const filters = [
+      eq(enrichmentAttempts.workspaceId, ws()),
       filter.personId ? eq(enrichmentAttempts.personId, idSchema.parse(filter.personId)) : undefined,
       filter.accountId ? eq(enrichmentAttempts.accountId, idSchema.parse(filter.accountId)) : undefined,
       filter.runId ? eq(enrichmentAttempts.runId, idSchema.parse(filter.runId)) : undefined,
@@ -707,7 +717,7 @@ export function createRepository(connection: Connection) {
     const rows = db
       .select({ verdict: enrichmentAttempts.verdict, n: count() })
       .from(enrichmentAttempts)
-      .where(eq(enrichmentAttempts.stage, "email_verifier"))
+      .where(and(eq(enrichmentAttempts.workspaceId, ws()), eq(enrichmentAttempts.stage, "email_verifier")))
       .groupBy(enrichmentAttempts.verdict)
       .all();
     return Object.fromEntries(rows.filter((r) => r.verdict).map((r) => [r.verdict!, r.n]));
@@ -756,6 +766,7 @@ export function createRepository(connection: Connection) {
       const record = tx
         .insert(signals)
         .values({
+          workspaceId: ws(),
           signalKey,
           accountId: account.id,
           signalType,
@@ -785,7 +796,7 @@ export function createRepository(connection: Connection) {
 
   function listSignals(accountId?: number): Signal[] {
     const query = db.select().from(signals);
-    return (accountId === undefined ? query : query.where(eq(signals.accountId, idSchema.parse(accountId))))
+    return (accountId === undefined ? query.where(eq(signals.workspaceId, ws())) : query.where(and(eq(signals.workspaceId, ws()), eq(signals.accountId, idSchema.parse(accountId)))))
       .orderBy(desc(signals.signalDate), desc(signals.id))
       .all();
   }
@@ -818,6 +829,7 @@ export function createRepository(connection: Connection) {
         .from(outreachOpportunities)
         .where(
           and(
+            eq(outreachOpportunities.workspaceId, ws()),
             eq(outreachOpportunities.personId, person.id),
             eq(outreachOpportunities.signalId, signal.id),
             eq(outreachOpportunities.sourceUrl, parsed.data.sourceUrl),
@@ -837,7 +849,7 @@ export function createRepository(connection: Connection) {
       const queued = contact.decision === "ELIGIBLE" && !accountHeld;
       const record = tx
         .insert(outreachOpportunities)
-        .values({ ...parsed.data, status: queued ? "queued" : "held", createdAt: nowUtc() })
+        .values({ ...parsed.data, workspaceId: ws(), status: queued ? "queued" : "held", createdAt: nowUtc() })
         .returning()
         .get();
       return queued
@@ -847,7 +859,7 @@ export function createRepository(connection: Connection) {
   }
 
   function listOpportunities(): OutreachOpportunity[] {
-    return db.select().from(outreachOpportunities).orderBy(outreachOpportunities.id).all();
+    return db.select().from(outreachOpportunities).where(eq(outreachOpportunities.workspaceId, ws())).orderBy(outreachOpportunities.id).all();
   }
 
   /** Re-checks suppression and contactability at read time. */
@@ -855,7 +867,7 @@ export function createRepository(connection: Connection) {
     return db
       .select()
       .from(outreachOpportunities)
-      .where(eq(outreachOpportunities.status, "queued"))
+      .where(and(eq(outreachOpportunities.workspaceId, ws()), eq(outreachOpportunities.status, "queued")))
       .orderBy(outreachOpportunities.id)
       .all()
       .filter((opportunity) => {
@@ -881,6 +893,7 @@ export function createRepository(connection: Connection) {
         .from(outreachOpportunities)
         .where(
           and(
+            eq(outreachOpportunities.workspaceId, ws()),
             eq(outreachOpportunities.personId, personId),
             eq(outreachOpportunities.signalId, signalId),
             eq(outreachOpportunities.sourceUrl, sourceUrl),
@@ -944,7 +957,7 @@ export function createRepository(connection: Connection) {
           const eligible = status === "pending_review";
           opportunity = tx
             .insert(outreachOpportunities)
-            .values({ personId: person.id, signalId: signal.id, sourceUrl: signal.sourceUrl, status: eligible ? "queued" : "held", createdAt: nowUtc() })
+            .values({ workspaceId: ws(), personId: person.id, signalId: signal.id, sourceUrl: signal.sourceUrl, status: eligible ? "queued" : "held", createdAt: nowUtc() })
             .returning()
             .get();
           writeEvent(tx, ctx, {
@@ -980,6 +993,7 @@ export function createRepository(connection: Connection) {
       const draft = tx
         .insert(drafts)
         .values({
+          workspaceId: ws(),
           runId: ctx.runId,
           opportunityId: opportunity?.id ?? null,
           accountId: account.id,
@@ -1018,6 +1032,7 @@ export function createRepository(connection: Connection) {
 
   function listDrafts(filter: { status?: Draft["status"]; runId?: number } = {}): Draft[] {
     const filters = [
+      eq(drafts.workspaceId, ws()),
       filter.status ? eq(drafts.status, filter.status) : undefined,
       filter.runId ? eq(drafts.runId, idSchema.parse(filter.runId)) : undefined,
     ].filter((f) => f !== undefined);
@@ -1030,7 +1045,7 @@ export function createRepository(connection: Connection) {
   }
 
   function latestRun(kind: RunKind): Run | null {
-    return db.select().from(runs).where(eq(runs.kind, runKindSchema.parse(kind))).orderBy(desc(runs.id)).limit(1).get() ?? null;
+    return db.select().from(runs).where(and(eq(runs.workspaceId, ws()), eq(runs.kind, runKindSchema.parse(kind)))).orderBy(desc(runs.id)).limit(1).get() ?? null;
   }
 
   // ---------- suppression ----------
@@ -1045,7 +1060,7 @@ export function createRepository(connection: Connection) {
       const existing = tx
         .select()
         .from(suppression)
-        .where(and(eq(suppression.type, data.type), eq(suppression.value, data.value)))
+        .where(and(eq(suppression.workspaceId, ws()), eq(suppression.type, data.type), eq(suppression.value, data.value)))
         .get();
       if (existing) {
         return finish(log, "duplicate", existing, `${existing.value} is already suppressed`, {
@@ -1055,7 +1070,7 @@ export function createRepository(connection: Connection) {
       }
       const record = tx
         .insert(suppression)
-        .values({ ...data, createdAt: nowUtc() })
+        .values({ ...data, workspaceId: ws(), createdAt: nowUtc() })
         .returning()
         .get();
       return finish(log, "created", record, `suppressed ${record.type} ${record.value}`, {
@@ -1077,13 +1092,13 @@ export function createRepository(connection: Connection) {
         const found = tx
           .select({ id: suppression.id })
           .from(suppression)
-          .where(and(eq(suppression.type, data.type), eq(suppression.value, data.value)))
+          .where(and(eq(suppression.workspaceId, ws()), eq(suppression.type, data.type), eq(suppression.value, data.value)))
           .get();
         if (found) {
           existing++;
           continue;
         }
-        tx.insert(suppression).values({ ...data, createdAt: nowUtc() }).run();
+        tx.insert(suppression).values({ ...data, workspaceId: ws(), createdAt: nowUtc() }).run();
         added.push(data.value);
       }
       log({
@@ -1100,7 +1115,7 @@ export function createRepository(connection: Connection) {
   }
 
   function listSuppression(): Suppression[] {
-    return db.select().from(suppression).orderBy(desc(suppression.id)).all();
+    return db.select().from(suppression).where(eq(suppression.workspaceId, ws())).orderBy(desc(suppression.id)).all();
   }
 
   function isDomainSuppressed(domain: string): boolean {
@@ -1120,7 +1135,7 @@ export function createRepository(connection: Connection) {
     return mutate(runCtx, "run", "run.start", (tx, log) => {
       const run = tx
         .insert(runs)
-        .values({ kind: runKindSchema.parse(kind), startedAt: nowUtc() })
+        .values({ workspaceId: ws(), kind: runKindSchema.parse(kind), startedAt: nowUtc() })
         .returning()
         .get();
       log({ outcome: "started", entityId: run.id, runId: run.id, details: { kind: run.kind, ...details } });
@@ -1134,7 +1149,7 @@ export function createRepository(connection: Connection) {
       const run = tx
         .update(runs)
         .set({ ...values, endedAt: nowUtc() })
-        .where(and(eq(runs.id, id), eq(runs.status, "running")))
+        .where(and(eq(runs.id, id), eq(runs.workspaceId, ws()), eq(runs.status, "running")))
         .returning()
         .get();
       if (!run) throw new Error(`run ${id} is not running`);
@@ -1144,7 +1159,7 @@ export function createRepository(connection: Connection) {
   }
 
   function listRuns(limit = 20): Run[] {
-    return db.select().from(runs).orderBy(desc(runs.id)).limit(idSchema.parse(limit)).all();
+    return db.select().from(runs).where(eq(runs.workspaceId, ws())).orderBy(desc(runs.id)).limit(idSchema.parse(limit)).all();
   }
 
   // ---------- provider raw logs ----------
@@ -1156,6 +1171,7 @@ export function createRepository(connection: Connection) {
         .insert(providerRawLogs)
         .values({
           ...data,
+          workspaceId: ws(),
           runId: ctx.runId,
           requestSummary: redact(data.requestSummary) as Record<string, unknown>,
           response: data.response ?? {},
@@ -1176,11 +1192,12 @@ export function createRepository(connection: Connection) {
   }
 
   function getRawLog(id: number): ProviderRawLog | null {
-    return db.select().from(providerRawLogs).where(eq(providerRawLogs.id, idSchema.parse(id))).get() ?? null;
+    return db.select().from(providerRawLogs).where(and(eq(providerRawLogs.id, idSchema.parse(id)), eq(providerRawLogs.workspaceId, ws()))).get() ?? null;
   }
 
   function listRawLogs(filter: { runId?: number; queryOrDomain?: string; limit?: number } = {}): ProviderRawLog[] {
     const filters = [
+      eq(providerRawLogs.workspaceId, ws()),
       filter.runId ? eq(providerRawLogs.runId, idSchema.parse(filter.runId)) : undefined,
       filter.queryOrDomain ? eq(providerRawLogs.queryOrDomain, filter.queryOrDomain) : undefined,
     ].filter((f) => f !== undefined);
@@ -1235,6 +1252,7 @@ export function createRepository(connection: Connection) {
   function listEvents(query: EventQuery = {}): EventLogEntry[] {
     const { outcome, runId, limit } = eventQuerySchema.parse(query);
     const filters = [
+      eq(events.workspaceId, ws()),
       outcome ? eq(events.outcome, outcome) : undefined,
       runId ? eq(events.runId, runId) : undefined,
     ].filter((f) => f !== undefined);
@@ -1248,20 +1266,21 @@ export function createRepository(connection: Connection) {
   }
 
   function countEvents(action: string): number {
-    return db.select({ n: count() }).from(events).where(eq(events.action, action)).get()?.n ?? 0;
+    return db.select({ n: count() }).from(events).where(and(eq(events.workspaceId, ws()), eq(events.action, action))).get()?.n ?? 0;
   }
 
   function listAllEvents(): EventLogEntry[] {
-    return db.select().from(events).orderBy(events.id).all();
+    return db.select().from(events).where(eq(events.workspaceId, ws())).orderBy(events.id).all();
   }
 
   function getStats() {
     const total = (table: typeof accounts | typeof suppression) =>
-      db.select({ n: count() }).from(table).get()?.n ?? 0;
+      db.select({ n: count() }).from(table).where(eq(table.workspaceId, ws())).get()?.n ?? 0;
     const byOutcome = new Map(
       db
         .select({ outcome: events.outcome, n: count() })
         .from(events)
+        .where(eq(events.workspaceId, ws()))
         .groupBy(events.outcome)
         .all()
         .map((row) => [row.outcome, row.n]),
@@ -1270,7 +1289,7 @@ export function createRepository(connection: Connection) {
       db
         .select({ n: count() })
         .from(events)
-        .where(and(eq(events.outcome, "duplicate"), sql`${events.action} <> 'account.update'`))
+        .where(and(eq(events.workspaceId, ws()), eq(events.outcome, "duplicate"), sql`${events.action} <> 'account.update'`))
         .get()?.n ?? 0;
     return {
       accounts: total(accounts),
@@ -1279,6 +1298,40 @@ export function createRepository(connection: Connection) {
       errors: (byOutcome.get("rejected") ?? 0) + (byOutcome.get("failed") ?? 0),
       eventsByOutcome: Object.fromEntries(byOutcome) as Partial<Record<Outcome, number>>,
     };
+  }
+
+  function listWorkspaces(): Workspace[] {
+    return db.select().from(workspaces).orderBy(workspaces.name).all();
+  }
+
+  function getWorkspace(id: string): Workspace | null {
+    return db.select().from(workspaces).where(eq(workspaces.id, id)).get() ?? null;
+  }
+
+  function readPersistedWorkspaceId(): string | null {
+    return db.select({ id: workspaceState.workspaceId }).from(workspaceState).where(eq(workspaceState.id, "active")).get()?.id ?? null;
+  }
+
+  function writePersistedWorkspaceId(id: string): void {
+    db.update(workspaceState).set({ workspaceId: id }).where(eq(workspaceState.id, "active")).run();
+  }
+
+  function createWorkspace(row: Workspace, ctx: Context): Workspace {
+    return runWithWorkspace(row.id, () =>
+      mutate(ctx, "brain", "workspace_created", (tx, log) => {
+        const created = tx.insert(workspaces).values(row).returning().get();
+        log({
+          outcome: "created",
+          details: { reason: `created workspace ${created.slug}`, slug: created.slug, productName: created.productName },
+        });
+        return created;
+      }),
+    );
+  }
+
+  function deleteWorkspace(id: string): void {
+    if (id === "default") throw new Error("cannot delete the default workspace");
+    db.delete(workspaces).where(eq(workspaces.id, id)).run();
   }
 
   return {
@@ -1331,6 +1384,12 @@ export function createRepository(connection: Connection) {
     listAllEvents,
     countEvents,
     getStats,
+    listWorkspaces,
+    getWorkspace,
+    readPersistedWorkspaceId,
+    writePersistedWorkspaceId,
+    createWorkspace,
+    deleteWorkspace,
   };
 }
 

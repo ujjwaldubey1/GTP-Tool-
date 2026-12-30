@@ -34,7 +34,7 @@ export async function handleInboundRequest(request: Request, schedule: (task: ()
       ok: true,
       id: lead.id,
       status: duplicate ? "duplicate" : lead.status,
-      message: "Thanks. Knox Labs received your request.",
+      message: "Thanks. We received your request.",
     });
   } catch (error) {
     console.error("inbound capture failed", error instanceof Error ? error.name : "Error");

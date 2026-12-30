@@ -1,4 +1,4 @@
-import { COMING_SOON_PRODUCTS } from "../brain/schemas";
+import { loadBrain } from "../brain/loader";
 import type { InboundLead } from "../db";
 import { findProducts } from "../drafting/text";
 import { isPersonalEmailDomain } from "./routing";
@@ -14,15 +14,25 @@ function oneLine(value: string, max = 240): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
-/** Drops any evidence text that names a product Knox Labs has not launched. */
+/** Drops any evidence text that names a product this workspace must not pitch. */
 function safe(value: string | null | undefined, banned: string[], max?: number): string | null {
   if (!value) return null;
   const text = oneLine(value, max);
   return text && findProducts(text, banned).length === 0 ? text : null;
 }
 
+function workspaceNeverPitch(explicit?: string[]): string[] {
+  if (explicit?.length) return explicit;
+  try {
+    const brain = loadBrain();
+    return [...brain.proof.coming_soon, ...brain.voice.never_pitch];
+  } catch {
+    return [];
+  }
+}
+
 export function formatFiveLineBrief(lead: BriefLead, enrichment: InboundEnrichment | null, routing: BriefRouting): FiveLineBrief {
-  const banned = [...COMING_SOON_PRODUCTS, ...(routing.neverPitch ?? [])];
+  const banned = workspaceNeverPitch(routing.neverPitch);
   const e = lead.suppressionFlag ? null : enrichment;
 
   const name = safe(e?.contact?.name, banned, 80);

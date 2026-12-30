@@ -6,8 +6,8 @@ import { BRAIN_FILES, type BrainFileName } from "./files";
 
 export { BRAIN_FILES, type BrainFileName };
 
-export const COMING_SOON_PRODUCTS = ["Site Guard", "Agent Shield", "Ops Hub"] as const;
-export const PROOF_HOSTS = ["knoxlabs.io", "audit.web5.nexus"] as const;
+/** Kept so older tests can import the symbol. Coming-soon names now live in each workspace brain. */
+export const COMING_SOON_PRODUCTS: readonly string[] = [];
 export const MAX_BRAIN_FILE_BYTES = 20_000;
 
 const text = z.string().trim().min(1);
@@ -24,16 +24,6 @@ const domain = z.string().transform((value, ctx) => {
   return result;
 });
 
-function mentionsComingSoon(value: string): string | undefined {
-  const lower = value.toLowerCase();
-  return COMING_SOON_PRODUCTS.find((p) => lower.includes(p.toLowerCase()));
-}
-
-const liveText = text.superRefine((value, ctx) => {
-  const product = mentionsComingSoon(value);
-  if (product) ctx.addIssue({ code: "custom", message: `${product} is coming soon and cannot be presented as live` });
-});
-
 function uniqueBy<T>(items: T[], key: (item: T) => string) {
   return new Set(items.map(key)).size === items.length;
 }
@@ -41,7 +31,7 @@ function uniqueBy<T>(items: T[], key: (item: T) => string) {
 export const icpSchema = z.strictObject({
   min_score: points(100),
   segments: z
-    .array(z.strictObject({ id, label: text, match: list.min(1), fit: points(20), offer: liveText }))
+    .array(z.strictObject({ id, label: text, match: list.min(1), fit: points(20), offer: text }))
     .min(1)
     .refine((s) => uniqueBy(s, (x) => x.id), "segment ids must be unique"),
   disqualifiers: z
@@ -100,8 +90,7 @@ export function isProofUrl(value: string): boolean {
   if (!/^https:\/\//i.test(value) || /\s/.test(value)) return false;
   try {
     const url = new URL(value);
-    const host = url.hostname.replace(/^www\./, "");
-    return !url.username && !url.password && !url.port && (PROOF_HOSTS as readonly string[]).includes(host);
+    return !url.username && !url.password && !url.port && url.hostname.includes(".");
   } catch {
     return false;
   }
@@ -111,8 +100,8 @@ const proofItem = z.discriminatedUnion("status", [
   z.strictObject({
     id,
     status: z.literal("verified"),
-    claim: liveText,
-    url: z.string().refine(isProofUrl, "proof url must be an https link on knoxlabs.io or audit.web5.nexus"),
+    claim: text,
+    url: z.string().refine(isProofUrl, "proof url must be an https link"),
   }),
   z.strictObject({
     id,
@@ -170,6 +159,11 @@ export type BrainData<F extends BrainFileName> = z.output<(typeof BRAIN_SCHEMAS)
 export type BrainFile<F extends BrainFileName> = { filename: F; data: BrainData<F>; body: string; content: string };
 export type ParseResult<F extends BrainFileName> = { ok: true; file: BrainFile<F> } | { ok: false; errors: string[] };
 
+function mentionedTerm(value: string, terms: string[]): string | undefined {
+  const lower = value.toLowerCase();
+  return terms.find((term) => term && lower.includes(term.toLowerCase()));
+}
+
 export function parseBrainFile<F extends BrainFileName>(filename: F, content: string): ParseResult<F> {
   if (typeof content !== "string") return { ok: false, errors: ["content must be text"] };
   if (new TextEncoder().encode(content).length > MAX_BRAIN_FILE_BYTES) {
@@ -190,9 +184,22 @@ export function parseBrainFile<F extends BrainFileName>(filename: F, content: st
     return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.join(".") || "frontmatter"}: ${i.message}`) };
   }
   const body = match[2];
-  if (filename === "icp.md" || filename === "proof.md" || filename === "voice.md") {
-    const product = mentionsComingSoon(body);
-    if (product) return { ok: false, errors: [`body: ${product} is coming soon; list it only in coming_soon or never_pitch`] };
+  const data = parsed.data as BrainData<F>;
+  if (filename === "proof.md") {
+    const proof = data as BrainData<"proof.md">;
+    for (const item of proof.proof) {
+      if (item.status === "verified") {
+        const hit = mentionedTerm(item.claim, proof.coming_soon);
+        if (hit) return { ok: false, errors: [`proof: ${hit} is coming soon and cannot be presented as live`] };
+      }
+    }
+    const bodyHit = mentionedTerm(body, proof.coming_soon);
+    if (bodyHit) return { ok: false, errors: [`body: ${bodyHit} is coming soon; list it only in coming_soon or never_pitch`] };
   }
-  return { ok: true, file: { filename, data: parsed.data as BrainData<F>, body, content: normalized } };
+  if (filename === "voice.md") {
+    const voice = data as BrainData<"voice.md">;
+    const bodyHit = mentionedTerm(body, voice.never_pitch);
+    if (bodyHit) return { ok: false, errors: [`body: ${bodyHit} is coming soon; list it only in coming_soon or never_pitch`] };
+  }
+  return { ok: true, file: { filename, data, body, content: normalized } };
 }

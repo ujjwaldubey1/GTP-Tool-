@@ -63,7 +63,7 @@ const outputSchema = z.object({ subject: z.string(), body: z.string() });
 export function buildPrompt({ brief, repair }: DraftRequest): { system: string; user: string } {
   const { voice, signal, proof, company } = brief;
   const system = [
-    "You draft short first-touch emails for Knox Labs. A human reviews every draft.",
+    "You draft short first-touch emails for the active workspace product. A human reviews every draft.",
     `Tone: ${voice.tone.join(", ")}.`,
     `Write exactly three sentences and at most ${voice.maxWords} words. Each URL counts as one word.`,
     `Sentence 1 names ${company.name}, states the signal fact with the date ${signal.date}, and includes ${signal.sourceUrl}.`,

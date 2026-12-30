@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { diffLines } from "../src/lib/brain/diff";
 import { brainDir, loadBrain, saveBrainFile, syncSuppressionFromBrain } from "../src/lib/brain/loader";
-import { BRAIN_FILES, COMING_SOON_PRODUCTS, isProofUrl, parseBrainFile } from "../src/lib/brain/schemas";
+import { BRAIN_FILES, isProofUrl, parseBrainFile } from "../src/lib/brain/schemas";
 import type { Repository, Store } from "../src/lib/db";
 import { enrichAccountContacts } from "../src/lib/enrichment/waterfall";
 import { MockEmailFinder } from "../src/lib/providers/email-finders";
@@ -146,7 +146,7 @@ describe("example 5: proof and voice", () => {
     expect(verified.length).toBeGreaterThan(0);
     for (const p of verified) {
       expect(isProofUrl(p.url)).toBe(true);
-      for (const product of COMING_SOON_PRODUCTS) expect(p.claim).not.toContain(product);
+      for (const product of brain.proof.coming_soon) expect(p.claim).not.toContain(product);
     }
     expect(brain.proof.proof.some((p) => p.status === "todo" && p.claim.includes("TODO (verify with founder before outbound)"))).toBe(true);
     expect(brain.voice.banned_phrases).toEqual(expect.arrayContaining(["hope you're well", "supercharge", "seamless", "game-changer", "synergy"]));
@@ -154,14 +154,14 @@ describe("example 5: proof and voice", () => {
 
   it("rejects unverified proof URLs and coming-soon claims", () => {
     const proof = read("proof.md");
-    expect(parseBrainFile("proof.md", proof.replace("url: https://www.knoxlabs.io/about", "url: https://knoxlabs.io.evil.example/")).ok).toBe(false);
+    expect(parseBrainFile("proof.md", proof.replace("url: https://www.knoxlabs.io/about", "url: http://www.knoxlabs.io/about")).ok).toBe(false);
     expect(parseBrainFile("proof.md", proof.replace("claim: Knox Labs is", "claim: Site Guard is live and Knox Labs is")).ok).toBe(false);
   });
 });
 
 describe("brain and diff", () => {
   it("has exactly six files", () => {
-    expect(fs.readdirSync(brainDir()).sort()).toEqual([...BRAIN_FILES].sort());
+    expect(fs.readdirSync(brainDir()).filter((name) => name.endsWith(".md")).sort()).toEqual([...BRAIN_FILES].sort());
   });
 
   it("diffs lines", () => {

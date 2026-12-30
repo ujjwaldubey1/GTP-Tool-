@@ -23,6 +23,7 @@ import { ImportPanel } from "@/components/import-panel";
 import { EmptyState, OutcomeBadge, Panel } from "@/components/outcome-badge";
 import { SuppressionPanel } from "@/components/suppression-panel";
 import { Timeline } from "@/components/timeline";
+import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +42,9 @@ import type { Outcome } from "@/lib/domain/constants";
 import { cn } from "@/lib/utils";
 
 type Props = {
+  workspace: { name: string; productName: string };
+  workspaces: { id: string; name: string; productName: string }[];
+  activeWorkspaceId: string;
   demo: boolean;
   dbPath: string;
   operator: string;
@@ -78,7 +82,7 @@ const TABS = [
   { id: "brain", label: "Brain" },
 ] as const;
 
-export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, initialTab }: Props) {
+export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, initialTab }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(TABS.find((t) => t.id === initialTab)?.id ?? "workspace");
   const [reasonsId, setReasonsId] = useState<number | null>(null);
   const [enriching, setEnriching] = useState(false);
@@ -157,8 +161,10 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
         <div className="mx-auto flex h-12 max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <span aria-hidden className="size-2.5 rounded-sm bg-primary" />
-            <h1 className="hidden text-sm font-semibold tracking-tight sm:block">Knox Labs GTM</h1>
+            <h1 className="hidden text-sm font-semibold tracking-tight sm:block">GTM Agent</h1>
+            <WorkspaceSwitcher workspaces={workspaces} activeId={activeWorkspaceId} />
             {demo && <Badge variant="destructive">DEMO DATA</Badge>}
+            <span className="hidden truncate text-xs text-muted-foreground lg:inline">{workspace.productName}</span>
             <nav aria-label="Views" className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] sm:ml-3">
               {TABS.map((t) => (
                 <button

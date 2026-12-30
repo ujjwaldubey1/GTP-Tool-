@@ -22,7 +22,8 @@
     "send:approved": "tsx scripts/send-approved.ts",
     "sandbox": "tsx scripts/sandbox.ts",
     "inbound:test": "tsx scripts/inbound-test.ts",
-    "monday:run": "tsx scripts/monday-run.ts"
+    "monday:run": "tsx scripts/monday-run.ts",
+    "workspace:create": "tsx scripts/workspace-create.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

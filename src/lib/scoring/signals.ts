@@ -3,7 +3,7 @@ import { normalizeDomain } from "../domain/normalize";
 
 export const SCORE_MAX = { fit: 40, timing: 25, strength: 20, source: 15 } as const;
 
-/** How directly each signal type maps to a live Knox Labs offering (0-20). */
+/** How directly each signal type maps to a live product offering (0-20). */
 export const SIGNAL_TYPE_FIT: Record<SignalType, number> = {
   contract_deployment: 20,
   launch_or_funding: 18,

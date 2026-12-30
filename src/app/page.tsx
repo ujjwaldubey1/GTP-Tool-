@@ -11,11 +11,17 @@ import { getBounceHealth } from "@/lib/enrichment/bounce-health";
 import { isQualifiedForEnrichment } from "@/lib/enrichment/waterfall";
 import { loadProviderConfig, providerReady } from "@/lib/providers";
 import { enrichmentReadiness, loadEnrichmentConfig } from "@/lib/providers/enrichment";
+import { applyActiveWorkspaceFromCookie, getActiveWorkspaceId } from "@/lib/workspace/context";
+import { activeWorkspace, listWorkspaces } from "@/lib/workspace/service";
 
 export default async function Page({ searchParams }: PageProps<"/">) {
   await connection();
   const { tab } = await searchParams;
+  getStore();
+  await applyActiveWorkspaceFromCookie();
   const { repo, demo, path } = getStore();
+  const workspace = activeWorkspace({ repo });
+  const workspaces = listWorkspaces({ repo }).map((w) => ({ id: w.id, name: w.name, productName: w.productName }));
   const signals = repo.listSignals();
   const enrichmentConfig = loadEnrichmentConfig();
   const accounts = repo.listAccounts().map((account) => {
@@ -45,6 +51,9 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const drafts = loadDraftsView(repo, demo);
   return (
     <Dashboard
+      workspace={workspace}
+      workspaces={workspaces}
+      activeWorkspaceId={getActiveWorkspaceId()}
       demo={demo}
       dbPath={path}
       operator={process.env.GTM_OPERATOR?.trim() || ""}

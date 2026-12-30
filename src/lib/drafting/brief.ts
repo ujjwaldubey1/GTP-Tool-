@@ -1,5 +1,5 @@
 import type { Brain } from "../brain/loader";
-import { COMING_SOON_PRODUCTS, isProofUrl } from "../brain/schemas";
+import { isProofUrl } from "../brain/schemas";
 import type { Account, Person, Signal } from "../db";
 import { DRAFT_LIMITS } from "../domain/constants";
 import { getContactability } from "../domain/contactability";
@@ -28,7 +28,7 @@ export function voiceConstraints(brain: Brain): VoiceConstraints {
     maxSentences: Math.min(DRAFT_LIMITS.maxSentences, brain.voice.max_sentences),
     tone: [...brain.voice.tone],
     bannedPhrases: [...brain.voice.banned_phrases],
-    neverPitch: [...new Set([...COMING_SOON_PRODUCTS, ...brain.proof.coming_soon, ...brain.voice.never_pitch])],
+    neverPitch: [...new Set([...brain.proof.coming_soon, ...brain.voice.never_pitch])],
   };
 }
 

@@ -77,8 +77,8 @@ export const SIGNAL_SCHEMA: ExaSearchOptions["outputSchema"] = {
 };
 
 const ICP_PROMPT =
-  "You are researching prospects for Knox Labs, a security company offering smart contract scanning, penetration testing and secure code review. " +
-  "Good fits are Web3 teams shipping smart contracts, startups shipping web apps or AI agents, and fintech or SaaS teams. " +
+  "You are researching B2B prospects for the active workspace product. " +
+  "Good fits match the ICP in the research request. " +
   "Use only information found in the search results. Never invent companies, URLs or dates.";
 
 const SIGNAL_PROMPT =

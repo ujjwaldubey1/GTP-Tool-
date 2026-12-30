@@ -60,10 +60,48 @@ function nonBlank(column: AnySQLiteColumn): SQL {
   return sql`length(trim(${column})) > 0`;
 }
 
+export const workspaces = sqliteTable(
+  "workspaces",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    productName: text("product_name").notNull(),
+    productUrl: text("product_url"),
+    tagline: text("tagline"),
+    doNotPitch: text("do_not_pitch_json", { mode: "json" }).$type<string[]>().notNull().default([]),
+    defaultOwner: text("default_owner"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspaces_slug_unique").on(t.slug),
+    check("workspaces_id_slug", sql`${t.id} = ${t.slug}`),
+    check("workspaces_name_present", nonBlank(t.name)),
+    check("workspaces_product_name_present", nonBlank(t.productName)),
+    check("workspaces_created_at_utc", utcTimestamp(t.createdAt)),
+    check("workspaces_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const workspaceState = sqliteTable("workspace_state", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "restrict" }),
+});
+
+const workspaceIdColumn = () =>
+  text("workspace_id")
+    .notNull()
+    .default("default")
+    .references(() => workspaces.id, { onDelete: "restrict" });
+
 export const accounts = sqliteTable(
   "accounts",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     domain: text("domain").notNull(),
     name: text("name").notNull(),
     segment: text("segment"),
@@ -84,7 +122,8 @@ export const accounts = sqliteTable(
     qualifiedAt: text("qualified_at"),
   },
   (t) => [
-    uniqueIndex("accounts_domain_unique").on(t.domain),
+    uniqueIndex("accounts_workspace_domain_unique").on(t.workspaceId, t.domain),
+    index("accounts_workspace_idx").on(t.workspaceId),
     check("accounts_domain_normalized", sql`${t.domain} = lower(${t.domain}) AND ${t.domain} LIKE '_%._%' AND ${t.domain} NOT LIKE 'www.%'`),
     check("accounts_name_present", nonBlank(t.name)),
     check("accounts_status_valid", oneOf(t.status, ACCOUNT_STATUSES)),
@@ -100,6 +139,7 @@ export const people = sqliteTable(
   "people",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     personKey: text("person_key").notNull(),
     accountId: integer("account_id")
       .notNull()
@@ -122,12 +162,13 @@ export const people = sqliteTable(
     droppedAt: text("dropped_at"),
   },
   (t) => [
-    uniqueIndex("people_person_key_unique").on(t.personKey),
+    uniqueIndex("people_workspace_person_key_unique").on(t.workspaceId, t.personKey),
     uniqueIndex("people_account_profile_unique").on(t.accountId, t.profileUrl),
     uniqueIndex("people_account_name_unique").on(t.accountId, sql`lower(trim(${t.name}))`),
-    uniqueIndex("people_email_unique").on(t.email),
-    uniqueIndex("people_profile_url_unique").on(t.profileUrl),
+    uniqueIndex("people_workspace_email_unique").on(t.workspaceId, t.email),
+    uniqueIndex("people_workspace_profile_url_unique").on(t.workspaceId, t.profileUrl),
     index("people_account_idx").on(t.accountId),
+    index("people_workspace_idx").on(t.workspaceId),
     check("people_key_present", nonBlank(t.personKey)),
     check("people_name_present", nonBlank(t.name)),
     check("people_profile_url_valid", sql`${t.profileUrl} IS NULL OR ${httpUrl(t.profileUrl)}`),
@@ -148,6 +189,7 @@ export const signals = sqliteTable(
   "signals",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     signalKey: text("signal_key").notNull(),
     accountId: integer("account_id")
       .notNull()
@@ -169,8 +211,9 @@ export const signals = sqliteTable(
     }),
   },
   (t) => [
-    uniqueIndex("signals_signal_key_unique").on(t.signalKey),
+    uniqueIndex("signals_workspace_signal_key_unique").on(t.workspaceId, t.signalKey),
     uniqueIndex("signals_dedupe_unique").on(t.accountId, t.sourceUrl, t.signalType),
+    index("signals_workspace_idx").on(t.workspaceId),
     check("signals_key_present", nonBlank(t.signalKey)),
     check("signals_type_present", nonBlank(t.signalType)),
     check("signals_description_present", nonBlank(t.description)),
@@ -184,6 +227,7 @@ export const outreachOpportunities = sqliteTable(
   "outreach_opportunities",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     personId: integer("person_id")
       .notNull()
       .references(() => people.id, { onDelete: "restrict" }),
@@ -196,6 +240,7 @@ export const outreachOpportunities = sqliteTable(
   },
   (t) => [
     uniqueIndex("outreach_opportunities_dedupe_unique").on(t.personId, t.signalId, t.sourceUrl),
+    index("outreach_opportunities_workspace_idx").on(t.workspaceId),
     check("outreach_opportunities_source_url_valid", httpUrl(t.sourceUrl)),
     check("outreach_opportunities_status_valid", oneOf(t.status, OPPORTUNITY_STATUSES)),
     check("outreach_opportunities_created_at_utc", utcTimestamp(t.createdAt)),
@@ -206,6 +251,7 @@ export const suppression = sqliteTable(
   "suppression",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     type: text("type", { enum: SUPPRESSION_TYPES }).notNull(),
     value: text("value").notNull(),
     reason: text("reason").notNull(),
@@ -213,7 +259,8 @@ export const suppression = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [
-    uniqueIndex("suppression_type_value_unique").on(t.type, t.value),
+    uniqueIndex("suppression_workspace_type_value_unique").on(t.workspaceId, t.type, t.value),
+    index("suppression_workspace_idx").on(t.workspaceId),
     check("suppression_type_valid", oneOf(t.type, SUPPRESSION_TYPES)),
     check("suppression_value_normalized", sql`${nonBlank(t.value)} AND ${t.value} = lower(${t.value})`),
     check("suppression_reason_present", nonBlank(t.reason)),
@@ -226,6 +273,7 @@ export const runs = sqliteTable(
   "runs",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     kind: text("kind", { enum: RUN_KINDS }).notNull(),
     status: text("status", { enum: RUN_STATUSES }).notNull().default("running"),
     startedAt: text("started_at").notNull(),
@@ -244,6 +292,7 @@ export const runs = sqliteTable(
       "runs_counts_non_negative",
       sql`${t.createdCount} >= 0 AND ${t.duplicateCount} >= 0 AND ${t.rejectedCount} >= 0 AND ${t.suppressedCount} >= 0`,
     ),
+    index("runs_workspace_idx").on(t.workspaceId),
   ],
 );
 
@@ -251,6 +300,7 @@ export const providerRawLogs = sqliteTable(
   "provider_raw_logs",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     runId: integer("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "restrict" }),
@@ -278,6 +328,7 @@ export const enrichmentAttempts = sqliteTable(
   "enrichment_attempts",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     runId: integer("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "restrict" }),
@@ -310,6 +361,7 @@ export const drafts = sqliteTable(
   "drafts",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     runId: integer("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "restrict" }),
@@ -338,6 +390,7 @@ export const drafts = sqliteTable(
     index("drafts_status_idx").on(t.status),
     index("drafts_run_idx").on(t.runId),
     index("drafts_account_idx").on(t.accountId),
+    index("drafts_workspace_idx").on(t.workspaceId),
     check("drafts_status_valid", oneOf(t.status, DRAFT_STATUSES)),
     check("drafts_provider_present", sql`${nonBlank(t.providerName)} AND ${nonBlank(t.modelName)}`),
     check("drafts_counts_valid", sql`(${t.wordCount} IS NULL OR ${t.wordCount} >= 0) AND (${t.sentenceCount} IS NULL OR ${t.sentenceCount} >= 0)`),
@@ -364,6 +417,7 @@ export const approvals = sqliteTable(
   "approvals",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     draftId: integer("draft_id")
       .notNull()
       .references(() => drafts.id, { onDelete: "restrict" }),
@@ -391,6 +445,7 @@ export const sends = sqliteTable(
   "sends",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     draftId: integer("draft_id")
       .notNull()
       .references(() => drafts.id, { onDelete: "restrict" }),
@@ -430,6 +485,7 @@ export const replies = sqliteTable(
   "replies",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     sendId: integer("send_id")
       .notNull()
       .references(() => sends.id, { onDelete: "restrict" }),
@@ -457,6 +513,7 @@ export const inboundLeads = sqliteTable(
   "inbound_leads",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     email: text("email").notNull(),
     domain: text("domain").notNull(),
     accountId: integer("account_id").references(() => accounts.id, { onDelete: "restrict" }),
@@ -476,6 +533,7 @@ export const inboundLeads = sqliteTable(
   },
   (t) => [
     index("inbound_leads_email_idx").on(t.email, t.receivedAt),
+    index("inbound_leads_workspace_idx").on(t.workspaceId),
     check("inbound_leads_email_normalized", sql`${t.email} = lower(trim(${t.email})) AND ${t.email} LIKE '_%@_%._%'`),
     check("inbound_leads_domain_normalized", sql`${t.domain} = lower(${t.domain}) AND ${t.domain} LIKE '_%._%' AND ${t.domain} NOT LIKE 'www.%'`),
     check("inbound_leads_status_valid", oneOf(t.status, INBOUND_STATUSES)),
@@ -511,6 +569,7 @@ export const webhookDeliveries = sqliteTable(
   "webhook_deliveries",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     deliveryKey: text("delivery_key").notNull(),
     provider: text("provider", { enum: WEBHOOK_PROVIDERS }).notNull().default("exa_monitor"),
     status: text("status", { enum: WEBHOOK_STATUSES }).notNull(),
@@ -537,6 +596,7 @@ export const weeklyMetrics = sqliteTable(
   "weekly_metrics",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     weekStart: text("week_start").notNull(),
     rowsKept: integer("rows_kept").notNull(),
     draftsQueued: integer("drafts_queued").notNull(),
@@ -551,7 +611,7 @@ export const weeklyMetrics = sqliteTable(
     computedAt: text("computed_at").notNull(),
   },
   (t) => [
-    uniqueIndex("weekly_metrics_week_unique").on(t.weekStart),
+    uniqueIndex("weekly_metrics_workspace_week_unique").on(t.workspaceId, t.weekStart),
     check("weekly_metrics_week_monday", sql`${isoDate(t.weekStart)} AND strftime('%w', ${t.weekStart}) = '1'`),
     check(
       "weekly_metrics_counts_valid",
@@ -569,6 +629,7 @@ export const events = sqliteTable(
   "events",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
     timestamp: text("timestamp").notNull(),
     runId: integer("run_id").references(() => runs.id, { onDelete: "restrict" }),
     entityType: text("entity_type", { enum: ENTITY_TYPES }).notNull(),
@@ -582,6 +643,7 @@ export const events = sqliteTable(
     index("events_outcome_idx").on(t.outcome),
     index("events_run_idx").on(t.runId),
     index("events_entity_idx").on(t.entityType, t.entityId),
+    index("events_workspace_idx").on(t.workspaceId),
     check("events_timestamp_utc", utcTimestamp(t.timestamp)),
     check("events_entity_type_valid", oneOf(t.entityType, ENTITY_TYPES)),
     check("events_outcome_valid", oneOf(t.outcome, OUTCOMES)),
@@ -591,6 +653,7 @@ export const events = sqliteTable(
   ],
 );
 
+export type Workspace = typeof workspaces.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type Person = typeof people.$inferSelect;
 export type Signal = typeof signals.$inferSelect;
