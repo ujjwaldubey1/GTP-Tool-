@@ -6,6 +6,7 @@ import {
   EMAIL_VERIFICATION_STATUSES,
   EVIDENCE_KINDS,
   PROVIDER_OPERATIONS,
+  QUALIFICATION_STATUSES,
   LIMITS,
   NO_LINK_NO_SIGNAL,
   OUTCOMES,
@@ -218,6 +219,16 @@ export const personSourceSchema = z.object({
   profileUrl: optionalNormalized(normalizeProfileUrl, "profile_url must be a valid http(s) URL"),
 });
 export type PersonSourceInput = z.input<typeof personSourceSchema>;
+
+export const qualificationInputSchema = z
+  .object({
+    accountId: idSchema,
+    status: z.enum(QUALIFICATION_STATUSES),
+    score: z.number().int().min(0).max(100).nullable(),
+    reasons: z.array(requiredText("reason", 500)).min(1).max(50),
+  })
+  .refine((q) => q.status !== "shortlisted" || q.score !== null, "shortlisted account needs a score");
+export type QualificationInput = z.input<typeof qualificationInputSchema>;
 
 export function describeIssues(error: z.ZodError): string {
   return [...new Set(error.issues.map((issue) => issue.message))].join("; ");

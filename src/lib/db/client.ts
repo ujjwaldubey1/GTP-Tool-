@@ -17,6 +17,7 @@ export type Connection = {
 
 export const DEFAULT_DB_PATH = path.join("data", "gtm.db");
 export const DEMO_DB_PATH = path.join("data", "demo.db");
+export const SANDBOX_DB_PATH = "data/sandbox.db";
 export const MIGRATIONS_DIR = path.join(process.cwd(), "drizzle");
 
 export function resolveDbPath(): string {
@@ -38,7 +39,18 @@ export function openConnection(dbPath: string): Connection {
   return {
     db,
     path: dbPath,
-    migrate: () => migrate(db, { migrationsFolder: MIGRATIONS_DIR }),
+    migrate: () => {
+      // Table rebuilds need foreign keys off; they are checked again afterwards.
+      sqlite.pragma("foreign_keys = OFF");
+      try {
+        migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+      } finally {
+        sqlite.pragma("foreign_keys = ON");
+      }
+      if ((sqlite.pragma("foreign_key_check") as unknown[]).length > 0) {
+        throw new Error("foreign key check failed after migration");
+      }
+    },
     close: () => sqlite.close(),
   };
 }

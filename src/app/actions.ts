@@ -1,8 +1,20 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getStore, openStore, type Account, type EnrichmentAttempt, type EventLogEntry, type ProviderRawLog, type Signal } from "@/lib/db";
+import { getStore, isTestDataset, openStore, type Account, type EnrichmentAttempt, type EventLogEntry, type ProviderRawLog, type Signal } from "@/lib/db";
 import { enrichAccountContacts, type EnrichmentReport } from "@/lib/enrichment/waterfall";
+import { isBrainFile } from "@/lib/brain/files";
+import { BrainError, loadBrain, saveBrainFile, syncSuppressionFromBrain, type SaveResult } from "@/lib/brain/loader";
+import { parseBrainFile } from "@/lib/brain/schemas";
+import { qualifyAccounts, type Funnel } from "@/lib/qualification/engine";
+import { generateDraftForAccount, generateDraftsBatch, listEligibleTargets } from "@/lib/drafting/engine";
+import { DeterministicDraftProvider, getDraftProvider } from "@/lib/drafting/providers";
+import type { ValidationResult } from "@/lib/drafting/types";
+import { approveDraft, rejectDraft, validateEdit } from "@/lib/outbound/approval";
+import { exportCrmCsv } from "@/lib/outbound/crm-export";
+import { logReply } from "@/lib/outbound/replies";
+import { sendApprovedDraft } from "@/lib/outbound/sender";
+import type { ReplyOutcome } from "@/lib/domain/constants";
 import {
   enrichmentReadiness,
   FIXTURE_DOMAIN,
@@ -14,6 +26,7 @@ import { runDiscovery, runSignalLookup, type RunDeps, type RunSummary } from "@/
 import { getProviders, loadProviderConfig, providerReady, type DiscoveryReport, type SignalReport } from "@/lib/providers";
 import { LIMITS, type Outcome, type SuppressionType } from "@/lib/domain/constants";
 import { importAccountsCsv, type ImportReport } from "@/lib/import/accounts-csv";
+import { runMondayLoop } from "@/lib/production/monday-run";
 
 function operator(): string {
   return process.env.GTM_OPERATOR?.trim() || "operator";
@@ -152,6 +165,16 @@ export async function enrichContactsAction(accountId: number): Promise<EnrichAct
   try {
     const config = loadEnrichmentConfig();
     const readiness = enrichmentReadiness(config, loadProviderConfig().exa.apiKey);
+    const target = repo.getAccount(accountId);
+    if (!target) return { ok: false, error: "Account not found." };
+    const [decision] = qualifyAccounts([target.id], { repo, actor: operator() }).accounts;
+    if (decision.status !== "shortlisted") {
+      repo.recordDecision(
+        { entityType: "account", entityId: target.id, action: "enrichment_blocked_unqualified", outcome: decision.status === "suppressed" ? "suppressed" : "held", reason: `qualification status is ${decision.status}`, details: { domain: target.domain, reasons: decision.reasons } },
+        { actor: operator() },
+      );
+      return { ok: false, error: `Enrichment blocked: ${target.domain} is ${decision.status}. ${decision.reasons[0]}` };
+    }
     if (demo || !readiness.ready) {
       const scratch = openStore(":memory:");
       try {
@@ -174,6 +197,7 @@ export async function enrichContactsAction(accountId: number): Promise<EnrichAct
     const report = await enrichAccountContacts(accountId, { repo, providers: getEnrichmentProviders(), caps: config.caps, actor: operator() });
     return { ok: true, report };
   } catch (error) {
+    if (error instanceof BrainError) return { ok: false, error: `Fix the brain files first. ${error.message}` };
     console.error(error instanceof Error ? error.name : "enrichment failed");
     return { ok: false, error: "Enrichment failed. Check the activity timeline." };
   } finally {
@@ -191,6 +215,152 @@ export async function loadTrailAction(personId: number): Promise<EnrichmentAttem
     .listAttempts({ accountId: person.accountId })
     .filter((a) => a.personId === null && (runs.has(a.runId) || own.length === 0));
   return [...discovery, ...own].sort((a, b) => a.id - b.id);
+}
+
+export type QualifyActionResult = { ok: true; funnel: Funnel; suppressionAdded: number } | { ok: false; error: string };
+
+export async function runQualificationAction(): Promise<QualifyActionResult> {
+  try {
+    const report = qualifyAccounts(undefined, { repo: getStore().repo, actor: operator() });
+    return { ok: true, funnel: report.funnel, suppressionAdded: report.suppressionAdded.length };
+  } catch (error) {
+    if (error instanceof BrainError) return { ok: false, error: `Fix the brain files first. ${error.message}` };
+    console.error(error instanceof Error ? error.message : "qualification failed");
+    return { ok: false, error: "Qualification failed. Check the activity timeline." };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+export async function validateBrainFileAction(filename: string, content: string): Promise<string[]> {
+  if (!isBrainFile(filename)) return ["Unknown brain file."];
+  const result = parseBrainFile(filename, content);
+  return result.ok ? [] : result.errors;
+}
+
+export async function saveBrainFileAction(filename: string, content: string, expectedHash: string): Promise<SaveResult> {
+  try {
+    return saveBrainFile(filename, content, { repo: getStore().repo, actor: operator(), expectedHash: String(expectedHash ?? "") });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "brain save failed");
+    return { ok: false, errors: ["Could not save the file. Check the activity timeline."] };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+export async function syncSuppressionAction(): Promise<{ ok: true; added: number; existing: number } | { ok: false; error: string }> {
+  try {
+    const result = syncSuppressionFromBrain({ repo: getStore().repo, actor: operator() });
+    return { ok: true, added: result.added.length, existing: result.existing };
+  } catch (error) {
+    return { ok: false, error: error instanceof BrainError ? error.message : "Suppression sync failed." };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+export type DraftActionResult = { ok: true; pending: number; dropped: number; skipped: number; reasons: string[] } | { ok: false; error: string };
+
+export async function generateDraftAction(personId: number | null): Promise<DraftActionResult> {
+  const { repo, demo } = getStore();
+  try {
+    const provider = demo ? new DeterministicDraftProvider() : getDraftProvider();
+    const options = { repo, actor: operator(), provider };
+    let report;
+    if (personId === null) {
+      const targets = listEligibleTargets(repo, loadBrain()).map(({ account, person }) => ({ accountId: account.id, personId: person.id }));
+      report = await generateDraftsBatch(targets, options);
+    } else {
+      const person = repo.getPerson(personId);
+      if (!person) return { ok: false, error: "Contact not found." };
+      report = await generateDraftForAccount(person.accountId, { ...options, personId: person.id });
+    }
+    const of = (s: string) => report.outcomes.filter((o) => o.status === s);
+    return { ok: true, pending: of("pending_review").length, dropped: of("dropped").length, skipped: of("skipped").length, reasons: of("dropped").map((o) => o.reason).slice(0, 3) };
+  } catch (error) {
+    if (error instanceof BrainError) return { ok: false, error: `Fix the brain files first. ${error.message}` };
+    if (error instanceof Error && /^(Missing|Unknown DRAFT_PROVIDER)/.test(error.message)) return { ok: false, error: error.message };
+    console.error(error instanceof Error ? error.name : "drafting failed");
+    return { ok: false, error: "Drafting failed. Check the activity timeline." };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+export type OutboundActionResult = { ok: true; message: string } | { ok: false; error: string };
+
+async function outboundAction(label: string, body: () => OutboundActionResult | Promise<OutboundActionResult>): Promise<OutboundActionResult> {
+  try {
+    return await body();
+  } catch (error) {
+    if (error instanceof BrainError) return { ok: false, error: `Fix the brain files first. ${error.message}` };
+    console.error(error instanceof Error ? error.name : `${label} failed`);
+    return { ok: false, error: `${label} failed. Check the activity timeline.` };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+const text = (value: unknown, max = 5000) => (typeof value === "string" ? value.slice(0, max) : "");
+
+export async function validateDraftEditAction(draftId: number, subject: string, body: string): Promise<ValidationResult | null> {
+  try {
+    const draft = getStore().repo.getDraft(draftId);
+    return draft?.researchBrief ? validateEdit(draft, text(subject, 500), text(body)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function approveDraftAction(draftId: number, input: { approverName: string; subject: string; body: string }): Promise<OutboundActionResult> {
+  return outboundAction("Approval", () => {
+    const r = approveDraft(draftId, { approverName: text(input?.approverName, 200), editedSubject: text(input?.subject, 500), editedBody: text(input?.body) }, { repo: getStore().repo });
+    return r.ok ? { ok: true, message: `Approved by ${r.approval.approverName}.` } : { ok: false, error: `${r.code}: ${r.detail}` };
+  });
+}
+
+export async function rejectDraftAction(draftId: number, input: { approverName: string; reason: string }): Promise<OutboundActionResult> {
+  return outboundAction("Rejection", () => {
+    const r = rejectDraft(draftId, { approverName: text(input?.approverName, 200), reason: text(input?.reason, 500) }, { repo: getStore().repo });
+    return r.ok ? { ok: true, message: `Rejected by ${r.approval.approverName}.` } : { ok: false, error: `${r.code}: ${r.detail}` };
+  });
+}
+
+export async function sendDraftAction(draftId: number): Promise<OutboundActionResult> {
+  const { repo, path } = getStore();
+  return outboundAction("Send", async () => {
+    const r = await sendApprovedDraft(draftId, { repo, actor: operator(), dryRun: isTestDataset(path) });
+    return r.ok ? { ok: true, message: `${r.send.status} for ${r.send.recipientEmail}.` } : { ok: false, error: `${r.code}: ${r.detail}` };
+  });
+}
+
+export async function logReplyAction(sendId: number, input: { outcome: ReplyOutcome; notes: string }): Promise<OutboundActionResult> {
+  return outboundAction("Reply logging", () => {
+    const r = logReply(sendId, { outcome: input?.outcome, notes: text(input?.notes, 2001) }, { repo: getStore().repo, actor: operator() });
+    if (!r.ok) return { ok: false, error: `${r.code}: ${r.detail}` };
+    const extra = r.suppressed ? ` ${r.suppressed} is now suppressed.` : r.invalidated ? ` ${r.invalidated} is now invalid.` : "";
+    return { ok: true, message: `Logged ${r.reply.outcome}.${extra}` };
+  });
+}
+
+export async function exportCrmAction(): Promise<{ ok: true; csv: string; total: number } | { ok: false; error: string }> {
+  try {
+    const { csv, summary } = exportCrmCsv({ repo: getStore().repo, actor: operator() });
+    return { ok: true, csv, total: summary.total };
+  } catch (error) {
+    console.error(error instanceof Error ? error.name : "crm export failed");
+    return { ok: false, error: "CRM export failed." };
+  } finally {
+    revalidatePath("/");
+  }
+}
+
+export async function runMondayDryRunAction(): Promise<OutboundActionResult> {
+  return outboundAction("Monday run", async () => {
+    const report = await runMondayLoop({ dryRun: true, actor: operator() });
+    return { ok: true, message: `Queued ${report.funnel.queued} drafts for review. No emails were sent.` };
+  });
 }
 
 export async function loadEventsAction(outcome: Outcome | "all"): Promise<EventLogEntry[]> {

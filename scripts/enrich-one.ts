@@ -2,6 +2,7 @@ import "./env";
 import { openStore } from "../src/lib/db";
 import { normalizeDomain } from "../src/lib/domain/normalize";
 import { enrichAccountContacts } from "../src/lib/enrichment/waterfall";
+import { qualifyAccounts } from "../src/lib/qualification/engine";
 import { loadProviderConfig } from "../src/lib/providers/config";
 import {
   enrichmentReadiness,
@@ -14,10 +15,13 @@ import {
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
-  const input = args.find((a) => a !== "--dry-run") ?? (dryRun ? FIXTURE_DOMAIN : "");
+  const overrideIndex = args.indexOf("--override");
+  const operatorOverride = overrideIndex >= 0 ? args[overrideIndex + 1] : undefined;
+  const rest = args.filter((a, i) => a !== "--dry-run" && (overrideIndex < 0 || (i !== overrideIndex && i !== overrideIndex + 1)));
+  const input = rest[0] ?? (dryRun ? FIXTURE_DOMAIN : "");
   const domain = normalizeDomain(input);
-  if (!domain) {
-    console.error("Usage: npm run enrich:one -- <domain> [--dry-run]");
+  if (!domain || (overrideIndex >= 0 && !operatorOverride?.trim())) {
+    console.error('Usage: npm run enrich:one -- <domain> [--dry-run] [--override "reason"]');
     process.exit(1);
   }
   const config = loadEnrichmentConfig();
@@ -51,7 +55,11 @@ async function main() {
     console.log(`Account: ${account.name} <${account.domain}>`);
     console.log(`Waterfall: ${providers.finders.map((f) => f.name).join(" -> ")} | verifier: ${providers.verifier.name}\n`);
 
-    const report = await enrichAccountContacts(account.id, { repo: store.repo, providers, caps: config.caps, actor, operatorSelected: true });
+    if (!dryRun) {
+      const [decision] = qualifyAccounts([account.id], { repo: store.repo, actor }).accounts;
+      console.log(`Qualification: ${decision.status}${decision.score === null ? "" : ` (${decision.score})`}. ${decision.reasons[0]}\n`);
+    }
+    const report = await enrichAccountContacts(account.id, { repo: store.repo, providers, caps: config.caps, actor, operatorSelected: dryRun, operatorOverride });
     if (report.discovery) console.log(`People discovery (${report.discovery.providerName}): ${report.discovery.status}, ${report.discovery.resultSummary}`);
     for (const r of report.rejectedPeople) console.log(`  rejected ${r.name || "(unnamed)"}: ${r.reason}`);
 

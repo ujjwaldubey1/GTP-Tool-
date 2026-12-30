@@ -5,6 +5,18 @@ import { ExternalLinkIcon, RadarIcon, SearchIcon, UsersIcon } from "lucide-react
 import { enrichContactsAction, traceSignalsAction, type EnrichActionResult, type SignalActionResult } from "@/app/actions";
 import { BounceHealthCard, ContactsPanel, EnrichmentResultDrawer, type ContactRow } from "@/components/contacts-panel";
 import type { BounceHealth } from "@/lib/enrichment/bounce-health";
+import { BrainEditor } from "@/components/brain-editor";
+import { DraftsPanel } from "@/components/drafts-panel";
+import { ApprovalQueue } from "@/components/approval-queue";
+import { SentPanel } from "@/components/sent-panel";
+import { InboundPanel } from "@/components/inbound-panel";
+import type { InboundView } from "@/lib/inbound/view";
+import { OpsPanel } from "@/components/ops-panel";
+import type { ProductionView } from "@/lib/production/view";
+import type { OutboundView } from "@/lib/outbound/view";
+import type { DraftsView } from "@/lib/drafting/view";
+import { QualificationBadge, QualificationDrawer, QualificationPanel } from "@/components/qualification-panel";
+import type { BrainFileView } from "@/lib/brain/loader";
 import { DiscoverPanel, type ProviderStatus } from "@/components/discover-panel";
 import { SignalsDrawer } from "@/components/signals-drawer";
 import { ImportPanel } from "@/components/import-panel";
@@ -46,9 +58,29 @@ type Props = {
   enrichment: { live: boolean; missing: string[] };
   suppression: Suppression[];
   events: EventLogEntry[];
+  brain: BrainFileView[];
+  minScore: number | null;
+  drafts: DraftsView;
+  outbound: OutboundView;
+  inbound: InboundView;
+  production: ProductionView;
+  initialTab?: string;
 };
 
-export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events }: Props) {
+const TABS = [
+  { id: "workspace", label: "Workspace" },
+  { id: "qualification", label: "Qualification" },
+  { id: "drafts", label: "Drafts" },
+  { id: "approval", label: "Approval Queue" },
+  { id: "sent", label: "Sent & Replies" },
+  { id: "inbound", label: "Inbound" },
+  { id: "ops", label: "Weekly & Ops" },
+  { id: "brain", label: "Brain" },
+] as const;
+
+export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, initialTab }: Props) {
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(TABS.find((t) => t.id === initialTab)?.id ?? "workspace");
+  const [reasonsId, setReasonsId] = useState<number | null>(null);
   const [enriching, setEnriching] = useState(false);
   const [enrichResult, setEnrichResult] = useState<EnrichActionResult | null>(null);
 
@@ -122,17 +154,29 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-12 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
+        <div className="mx-auto flex h-12 max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <span aria-hidden className="size-2.5 rounded-sm bg-primary" />
-            <h1 className="text-sm font-semibold tracking-tight">Knox Labs GTM</h1>
-            <span className="hidden text-xs text-muted-foreground sm:inline">/ State and logs</span>
+            <h1 className="hidden text-sm font-semibold tracking-tight sm:block">Knox Labs GTM</h1>
             {demo && <Badge variant="destructive">DEMO DATA</Badge>}
+            <nav aria-label="Views" className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] sm:ml-3">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-current={tab === t.id ? "page" : undefined}
+                  onClick={() => setTab(t.id)}
+                  className={cn("rounded-md px-1.5 py-1 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground sm:px-2", tab === t.id && "bg-muted text-foreground")}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </nav>
           </div>
           <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)} aria-label="Search accounts" className="text-muted-foreground">
             <SearchIcon />
             <span className="hidden sm:inline">Search accounts</span>
-            <kbd className="rounded border px-1 font-mono text-[10px]">Ctrl K</kbd>
+            <kbd className="hidden rounded border px-1 font-mono text-[10px] sm:inline">Ctrl K</kbd>
           </Button>
         </div>
       </header>
@@ -144,6 +188,18 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
       )}
 
       <main className="mx-auto grid max-w-7xl gap-4 px-4 py-6 sm:px-6">
+        <div hidden={tab !== "brain"}>
+          <BrainEditor files={brain} />
+        </div>
+        {tab === "drafts" && <DraftsPanel view={drafts} />}
+        <div hidden={tab !== "approval"}>
+          <ApprovalQueue view={outbound} />
+        </div>
+        {tab === "sent" && <SentPanel view={outbound} bounce={bounce} />}
+        {tab === "inbound" && <InboundPanel view={inbound} />}
+        {tab === "ops" && <OpsPanel view={production} />}
+        {tab === "qualification" && <QualificationPanel accounts={accounts} minScore={minScore} onOpen={setReasonsId} />}
+        <div hidden={tab !== "workspace"} className="grid gap-4">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           {cards.map((card) => (
             <div key={card.label} className="rounded-lg border bg-card px-4 py-3">
@@ -207,7 +263,10 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
                           </TableCell>
                           <TableCell className="text-muted-foreground">{a.segment ?? "—"}</TableCell>
                           <TableCell>
-                            {a.suppressed ? <OutcomeBadge outcome="suppressed" /> : <Badge variant="outline">{a.status}</Badge>}
+                            <div className="flex flex-col items-start gap-1">
+                              {a.suppressed ? <OutcomeBadge outcome="suppressed" /> : <Badge variant="outline">{a.status}</Badge>}
+                              {a.qualificationStatus && <QualificationBadge account={a} onOpen={setReasonsId} />}
+                            </div>
                           </TableCell>
                           <TableCell>
                             <a
@@ -273,7 +332,10 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
             <SuppressionPanel entries={suppression} operator={operator} />
           </div>
         </div>
+        </div>
       </main>
+
+      <QualificationDrawer account={accounts.find((a) => a.id === reasonsId)} onClose={() => setReasonsId(null)} />
 
       <EnrichmentResultDrawer result={enrichResult} pending={enriching} onClose={() => setEnrichResult(null)} />
 
@@ -302,6 +364,7 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
                       key={a.id}
                       value={`${a.name} ${a.domain} ${a.segment ?? ""}`}
                       onSelect={() => {
+                        setTab("workspace");
                         setSearch(a.domain);
                         setSelected(a.id);
                         setPaletteOpen(false);

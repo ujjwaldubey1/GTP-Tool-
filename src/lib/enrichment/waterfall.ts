@@ -1,3 +1,4 @@
+import { syncSuppressionFromBrain } from "../brain/loader";
 import type { Account, Context, EnrichmentAttempt, Person, Repository, Run, Signal } from "../db";
 import { getContactability, type ContactabilityResult } from "../domain/contactability";
 import type { AttemptStatus, EnrichmentStage } from "../domain/constants";
@@ -25,6 +26,8 @@ export function isSharedInbox(email: string): boolean {
 
 export function isQualifiedForEnrichment(account: Account, signals: Signal[], minSignalScore: number): { ok: boolean; reason: string } {
   if (account.status === "held" || account.status === "disqualified") return { ok: false, reason: `account is ${account.status}` };
+  if (account.qualificationStatus === "shortlisted") return { ok: true, reason: `shortlisted with score ${account.qualificationScore}` };
+  if (account.qualificationStatus) return { ok: false, reason: `qualification status is ${account.qualificationStatus}` };
   if (account.status === "qualified") return { ok: true, reason: "account marked qualified" };
   const best = Math.max(-1, ...signals.map((s) => s.totalScore ?? -1));
   return best >= minSignalScore
@@ -41,6 +44,9 @@ export type EnrichOptions = {
   actor: string;
   /** Operator explicitly selected this single account, bypassing the qualification threshold. */
   operatorSelected?: boolean;
+  /** Reason for enriching a disqualified or held account. Logged. Never overrides suppression. */
+  operatorOverride?: string;
+  brainDir?: string;
   /** Share a run and budget across several accounts. */
   runId?: number;
   budget?: EnrichmentBudget;
@@ -101,14 +107,28 @@ export async function enrichAccountContacts(accountId: number, options: EnrichOp
     return stop("rejected", "account not found");
   }
   const preCtx: Context = { actor, runId: options.runId ?? null };
-  if (repo.isDomainSuppressed(account.domain)) {
+  try {
+    syncSuppressionFromBrain({ repo, actor, runId: preCtx.runId, dir: options.brainDir });
+  } catch {
+    return stop("failed", "could not sync gtm-brain/suppression.md");
+  }
+  if (repo.isDomainSuppressed(account.domain) || account.qualificationStatus === "suppressed") {
     const reason = `${account.domain} is suppressed`;
     repo.recordDecision({ entityType: "account", entityId: account.id, action: "enrichment.run", outcome: "suppressed", reason, details: { domain: account.domain } }, preCtx);
     return stop("suppressed", reason);
   }
   const qualified = isQualifiedForEnrichment(account, repo.listSignals(account.id), caps.minSignalScore);
   const blockedStatus = account.status === "held" || account.status === "disqualified";
-  if (!qualified.ok && (!options.operatorSelected || blockedStatus)) {
+  const unqualified = account.qualificationStatus === "disqualified" || account.qualificationStatus === "hold";
+  if (unqualified && !blockedStatus) {
+    const override = options.operatorOverride?.trim();
+    const details = { domain: account.domain, qualificationStatus: account.qualificationStatus, reasons: account.qualificationReasons ?? [] };
+    if (!override) {
+      repo.recordDecision({ entityType: "account", entityId: account.id, action: "enrichment_blocked_unqualified", outcome: "held", reason: qualified.reason, details }, preCtx);
+      return stop("rejected", qualified.reason);
+    }
+    repo.recordDecision({ entityType: "account", entityId: account.id, action: "enrichment_override", outcome: "held", reason: `operator override: ${override}`.slice(0, 500), details }, preCtx);
+  } else if (!qualified.ok && (!options.operatorSelected || blockedStatus)) {
     repo.recordRejection("account", "enrichment.run", qualified.reason, preCtx, { domain: account.domain });
     return stop("rejected", qualified.reason);
   }

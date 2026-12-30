@@ -5,7 +5,7 @@ import { BaseDiscoveryProvider, BaseSignalProvider, MAX_SIGNALS_PER_LOOKUP } fro
 import type { AccountRef, DiscoveredAccount, FoundSignal, ProviderConfig, ProviderRequest } from "./types";
 
 export type ExaSearchOptions = {
-  type: "deep" | "deep-reasoning";
+  type: "deep-lite" | "deep" | "deep-reasoning";
   numResults: number;
   systemPrompt: string;
   outputSchema: { type: "object"; properties: Record<string, unknown>; required: string[] };

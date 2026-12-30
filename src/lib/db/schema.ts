@@ -3,13 +3,27 @@ import {
   check,
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
+import type { ResearchBrief, ValidatorCheck } from "../drafting/types";
 import {
   ACCOUNT_STATUSES,
+  APPROVAL_DECISIONS,
+  DRAFT_LIMITS,
+  NON_HUMAN_APPROVERS,
+  REPLY_OUTCOMES,
+  SEND_MODES,
+  SEND_STATUSES,
+  UNSUBSCRIBE_LINE,
+  DRAFT_STATUSES,
+  INBOUND_ENRICHMENT_STATUSES,
+  INBOUND_ROUTES,
+  INBOUND_STATUSES,
+  NOTIFICATION_STATUSES,
   ATTEMPT_STATUSES,
   ENRICHMENT_STAGES,
   EMAIL_VERIFICATION_STATUSES,
@@ -18,9 +32,12 @@ import {
   OPPORTUNITY_STATUSES,
   PROVIDER_OPERATIONS,
   OUTCOMES,
+  QUALIFICATION_STATUSES,
   RUN_KINDS,
   RUN_STATUSES,
   SUPPRESSION_TYPES,
+  WEBHOOK_PROVIDERS,
+  WEBHOOK_STATUSES,
 } from "../domain/constants";
 
 function oneOf(column: AnySQLiteColumn, values: readonly string[]): SQL {
@@ -61,6 +78,10 @@ export const accounts = sqliteTable(
     rawLogId: integer("raw_log_id").references((): AnySQLiteColumn => providerRawLogs.id, {
       onDelete: "restrict",
     }),
+    qualificationStatus: text("qualification_status", { enum: QUALIFICATION_STATUSES }),
+    qualificationScore: integer("qualification_score"),
+    qualificationReasons: text("qualification_reasons_json", { mode: "json" }).$type<string[]>(),
+    qualifiedAt: text("qualified_at"),
   },
   (t) => [
     uniqueIndex("accounts_domain_unique").on(t.domain),
@@ -285,6 +306,265 @@ export const enrichmentAttempts = sqliteTable(
   ],
 );
 
+export const drafts = sqliteTable(
+  "drafts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    runId: integer("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "restrict" }),
+    opportunityId: integer("opportunity_id").references(() => outreachOpportunities.id, { onDelete: "restrict" }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "restrict" }),
+    personId: integer("person_id").references(() => people.id, { onDelete: "restrict" }),
+    signalId: integer("signal_id").references(() => signals.id, { onDelete: "restrict" }),
+    status: text("status", { enum: DRAFT_STATUSES }).notNull(),
+    subject: text("subject"),
+    body: text("body"),
+    wordCount: integer("word_count"),
+    sentenceCount: integer("sentence_count"),
+    citedSignalUrl: text("cited_signal_url"),
+    citedProofUrl: text("cited_proof_url"),
+    researchBrief: text("research_brief_json", { mode: "json" }).$type<ResearchBrief>(),
+    validatorChecks: text("validator_checks_json", { mode: "json" }).$type<ValidatorCheck[]>(),
+    dropReason: text("drop_reason"),
+    providerName: text("provider_name").notNull(),
+    modelName: text("model_name").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("drafts_active_opportunity_unique").on(t.opportunityId).where(sql`${t.status} <> 'dropped'`),
+    index("drafts_status_idx").on(t.status),
+    index("drafts_run_idx").on(t.runId),
+    index("drafts_account_idx").on(t.accountId),
+    check("drafts_status_valid", oneOf(t.status, DRAFT_STATUSES)),
+    check("drafts_provider_present", sql`${nonBlank(t.providerName)} AND ${nonBlank(t.modelName)}`),
+    check("drafts_counts_valid", sql`(${t.wordCount} IS NULL OR ${t.wordCount} >= 0) AND (${t.sentenceCount} IS NULL OR ${t.sentenceCount} >= 0)`),
+    check("drafts_signal_url_valid", sql`${t.citedSignalUrl} IS NULL OR ${httpUrl(t.citedSignalUrl)}`),
+    check("drafts_proof_url_valid", sql`${t.citedProofUrl} IS NULL OR ${httpUrl(t.citedProofUrl)}`),
+    check("drafts_brief_json", sql`${t.researchBrief} IS NULL OR json_valid(${t.researchBrief})`),
+    check("drafts_checks_json", sql`${t.validatorChecks} IS NULL OR json_valid(${t.validatorChecks})`),
+    check("drafts_created_at_utc", utcTimestamp(t.createdAt)),
+    check(
+      "drafts_status_consistent",
+      sql`(${t.status} = 'dropped' AND ${t.dropReason} IS NOT NULL AND ${nonBlank(t.dropReason)})
+        OR (${t.status} IN ('pending_review', 'approved', 'rejected', 'sent') AND ${t.dropReason} IS NULL
+          AND ${t.opportunityId} IS NOT NULL AND ${t.personId} IS NOT NULL AND ${t.signalId} IS NOT NULL
+          AND ${t.subject} IS NOT NULL AND ${nonBlank(t.subject)} AND ${t.body} IS NOT NULL AND ${nonBlank(t.body)}
+          AND ${t.wordCount} IS NOT NULL AND ${t.wordCount} BETWEEN 1 AND ${sql.raw(String(DRAFT_LIMITS.maxWords))}
+          AND ${t.sentenceCount} IS NOT NULL AND ${t.sentenceCount} BETWEEN 1 AND ${sql.raw(String(DRAFT_LIMITS.maxSentences))}
+          AND ${t.citedSignalUrl} IS NOT NULL AND ${t.citedProofUrl} IS NOT NULL
+          AND ${t.researchBrief} IS NOT NULL AND ${t.validatorChecks} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const approvals = sqliteTable(
+  "approvals",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    draftId: integer("draft_id")
+      .notNull()
+      .references(() => drafts.id, { onDelete: "restrict" }),
+    decision: text("decision", { enum: APPROVAL_DECISIONS }).notNull(),
+    approverName: text("approver_name").notNull(),
+    reason: text("reason"),
+    editedSubject: text("edited_subject"),
+    editedBody: text("edited_body"),
+    decidedAt: text("decided_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("approvals_draft_unique").on(t.draftId),
+    check("approvals_decision_valid", oneOf(t.decision, APPROVAL_DECISIONS)),
+    check(
+      "approvals_approver_named",
+      sql`length(trim(${t.approverName})) >= 2 AND lower(trim(${t.approverName})) NOT IN (${sql.raw(NON_HUMAN_APPROVERS.map((n) => `'${n}'`).join(", "))})`,
+    ),
+    check("approvals_reason_present", sql`${t.decision} = 'approved' OR (${t.reason} IS NOT NULL AND ${nonBlank(t.reason)})`),
+    check("approvals_edits_valid", sql`(${t.editedSubject} IS NULL OR ${nonBlank(t.editedSubject)}) AND (${t.editedBody} IS NULL OR ${nonBlank(t.editedBody)})`),
+    check("approvals_decided_at_utc", utcTimestamp(t.decidedAt)),
+  ],
+);
+
+export const sends = sqliteTable(
+  "sends",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    draftId: integer("draft_id")
+      .notNull()
+      .references(() => drafts.id, { onDelete: "restrict" }),
+    runId: integer("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "restrict" }),
+    providerName: text("provider_name").notNull(),
+    mode: text("mode", { enum: SEND_MODES }).notNull(),
+    recipientEmail: text("recipient_email").notNull(),
+    subject: text("subject").notNull(),
+    finalBody: text("final_body").notNull(),
+    providerMessageId: text("provider_message_id"),
+    status: text("status", { enum: SEND_STATUSES }).notNull(),
+    errorMessage: text("error_message"),
+    sentAt: text("sent_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("sends_draft_unique").on(t.draftId),
+    index("sends_sent_at_idx").on(t.sentAt),
+    check("sends_mode_valid", oneOf(t.mode, SEND_MODES)),
+    check("sends_status_valid", oneOf(t.status, SEND_STATUSES)),
+    check(
+      "sends_status_consistent",
+      sql`(${t.status} = 'failed' AND ${t.errorMessage} IS NOT NULL AND ${nonBlank(t.errorMessage)})
+        OR (${t.status} = 'dry_run_logged' AND ${t.mode} = 'dry_run' AND ${t.errorMessage} IS NULL)
+        OR (${t.status} = 'sent' AND ${t.mode} = 'live' AND ${t.errorMessage} IS NULL AND ${t.providerMessageId} IS NOT NULL)`,
+    ),
+    check("sends_provider_present", nonBlank(t.providerName)),
+    check("sends_recipient_normalized", sql`${t.recipientEmail} = lower(${t.recipientEmail}) AND ${t.recipientEmail} LIKE '_%@_%._%'`),
+    check("sends_subject_present", nonBlank(t.subject)),
+    check("sends_unsubscribe_present", sql`instr(${t.finalBody}, ${sql.raw(`'${UNSUBSCRIBE_LINE.replace(/'/g, "''")}'`)}) > 0`),
+    check("sends_sent_at_utc", utcTimestamp(t.sentAt)),
+  ],
+);
+
+export const replies = sqliteTable(
+  "replies",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sendId: integer("send_id")
+      .notNull()
+      .references(() => sends.id, { onDelete: "restrict" }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "restrict" }),
+    personId: integer("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "restrict" }),
+    outcome: text("outcome", { enum: REPLY_OUTCOMES }).notNull(),
+    notes: text("notes"),
+    receivedAt: text("received_at").notNull(),
+    loggedAt: text("logged_at").notNull(),
+  },
+  (t) => [
+    index("replies_send_idx").on(t.sendId),
+    uniqueIndex("replies_terminal_unique").on(t.sendId, t.outcome).where(sql`${t.outcome} IN ('opt_out', 'hard_bounce')`),
+    check("replies_outcome_valid", oneOf(t.outcome, REPLY_OUTCOMES)),
+    check("replies_received_at_utc", utcTimestamp(t.receivedAt)),
+    check("replies_logged_at_utc", utcTimestamp(t.loggedAt)),
+  ],
+);
+
+export const inboundLeads = sqliteTable(
+  "inbound_leads",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    email: text("email").notNull(),
+    domain: text("domain").notNull(),
+    accountId: integer("account_id").references(() => accounts.id, { onDelete: "restrict" }),
+    status: text("status", { enum: INBOUND_STATUSES }).notNull().default("received"),
+    enrichmentStatus: text("enrichment_status", { enum: INBOUND_ENRICHMENT_STATUSES }).notNull().default("pending"),
+    enrichmentDurationMs: integer("enrichment_duration_ms"),
+    routeBucket: text("route_bucket", { enum: INBOUND_ROUTES }),
+    assignedOwner: text("assigned_owner"),
+    fallbackReason: text("fallback_reason"),
+    suppressionFlag: integer("suppression_flag", { mode: "boolean" }).notNull().default(false),
+    briefText: text("brief_text"),
+    notificationStatus: text("notification_status", { enum: NOTIFICATION_STATUSES }),
+    notificationError: text("notification_error"),
+    rawEnrichment: text("raw_enrichment_json", { mode: "json" }).$type<unknown>(),
+    receivedAt: text("received_at").notNull(),
+    completedAt: text("completed_at"),
+  },
+  (t) => [
+    index("inbound_leads_email_idx").on(t.email, t.receivedAt),
+    check("inbound_leads_email_normalized", sql`${t.email} = lower(trim(${t.email})) AND ${t.email} LIKE '_%@_%._%'`),
+    check("inbound_leads_domain_normalized", sql`${t.domain} = lower(${t.domain}) AND ${t.domain} LIKE '_%._%' AND ${t.domain} NOT LIKE 'www.%'`),
+    check("inbound_leads_status_valid", oneOf(t.status, INBOUND_STATUSES)),
+    check("inbound_leads_enrichment_valid", oneOf(t.enrichmentStatus, INBOUND_ENRICHMENT_STATUSES)),
+    check("inbound_leads_duration_valid", sql`${t.enrichmentDurationMs} IS NULL OR ${t.enrichmentDurationMs} >= 0`),
+    check("inbound_leads_route_valid", sql`${t.routeBucket} IS NULL OR ${oneOf(t.routeBucket, INBOUND_ROUTES)}`),
+    check("inbound_leads_suppression_valid", sql`${t.suppressionFlag} IN (0, 1)`),
+    check("inbound_leads_notification_valid", sql`${t.notificationStatus} IS NULL OR ${oneOf(t.notificationStatus, NOTIFICATION_STATUSES)}`),
+    check("inbound_leads_raw_json", sql`${t.rawEnrichment} IS NULL OR json_valid(${t.rawEnrichment})`),
+    check("inbound_leads_received_at_utc", utcTimestamp(t.receivedAt)),
+    check("inbound_leads_completed_at_utc", sql`${t.completedAt} IS NULL OR ${utcTimestamp(t.completedAt)}`),
+    check(
+      "inbound_leads_routed_complete",
+      sql`${t.status} NOT IN ('routed', 'fallback_human') OR (
+        ${t.routeBucket} IS NOT NULL AND ${t.assignedOwner} IS NOT NULL AND ${nonBlank(t.assignedOwner)}
+        AND ${t.briefText} IS NOT NULL AND ${t.briefText} LIKE 'Who: %' AND ${t.completedAt} IS NOT NULL)`,
+    ),
+    check(
+      "inbound_leads_fallback_consistent",
+      sql`(${t.status} <> 'fallback_human' OR (${t.routeBucket} = 'fallback_human' AND ${t.fallbackReason} IS NOT NULL AND ${nonBlank(t.fallbackReason)}))
+        AND (${t.status} <> 'routed' OR (${t.routeBucket} <> 'fallback_human' AND ${t.fallbackReason} IS NULL AND ${t.suppressionFlag} = 0
+          AND ${t.enrichmentStatus} IN ('success', 'dry_run')))`,
+    ),
+    check(
+      "inbound_leads_notification_consistent",
+      sql`(${t.notificationStatus} IS NULL OR ${t.briefText} IS NOT NULL)
+        AND (${t.notificationStatus} IS NOT 'failed' OR (${t.notificationError} IS NOT NULL AND ${nonBlank(t.notificationError)}))`,
+    ),
+  ],
+);
+
+export const webhookDeliveries = sqliteTable(
+  "webhook_deliveries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    deliveryKey: text("delivery_key").notNull(),
+    provider: text("provider", { enum: WEBHOOK_PROVIDERS }).notNull().default("exa_monitor"),
+    status: text("status", { enum: WEBHOOK_STATUSES }).notNull(),
+    itemsReceived: integer("items_received").notNull().default(0),
+    signalsCreated: integer("signals_created").notNull().default(0),
+    signalsRejected: integer("signals_rejected").notNull().default(0),
+    receivedAt: text("received_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("webhook_deliveries_key_unique").on(t.deliveryKey),
+    check("webhook_deliveries_key_present", nonBlank(t.deliveryKey)),
+    check("webhook_deliveries_provider_valid", oneOf(t.provider, WEBHOOK_PROVIDERS)),
+    check("webhook_deliveries_status_valid", oneOf(t.status, WEBHOOK_STATUSES)),
+    check(
+      "webhook_deliveries_counts_valid",
+      sql`${t.itemsReceived} >= 0 AND ${t.signalsCreated} >= 0 AND ${t.signalsRejected} >= 0 AND ${t.signalsCreated} + ${t.signalsRejected} <= ${t.itemsReceived}`,
+    ),
+    check("webhook_deliveries_invalid_empty", sql`${t.status} <> 'invalid_signature' OR ${t.itemsReceived} = 0`),
+    check("webhook_deliveries_received_at_utc", utcTimestamp(t.receivedAt)),
+  ],
+);
+
+export const weeklyMetrics = sqliteTable(
+  "weekly_metrics",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    weekStart: text("week_start").notNull(),
+    rowsKept: integer("rows_kept").notNull(),
+    draftsQueued: integer("drafts_queued").notNull(),
+    sendsCount: integer("sends_count").notNull(),
+    hardBouncesCount: integer("hard_bounces_count").notNull(),
+    bounceRate: real("bounce_rate").notNull(),
+    repliesCount: integer("replies_count").notNull(),
+    optOutsCount: integer("opt_outs_count").notNull(),
+    meetingsCount: integer("meetings_count").notNull(),
+    inboundCount: integer("inbound_count").notNull(),
+    inboundMedianMs: integer("inbound_median_ms"),
+    computedAt: text("computed_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("weekly_metrics_week_unique").on(t.weekStart),
+    check("weekly_metrics_week_monday", sql`${isoDate(t.weekStart)} AND strftime('%w', ${t.weekStart}) = '1'`),
+    check(
+      "weekly_metrics_counts_valid",
+      sql`${t.rowsKept} >= 0 AND ${t.draftsQueued} >= 0 AND ${t.sendsCount} >= 0 AND ${t.hardBouncesCount} >= 0 AND ${t.hardBouncesCount} <= ${t.sendsCount}
+        AND ${t.repliesCount} >= 0 AND ${t.optOutsCount} >= 0 AND ${t.optOutsCount} <= ${t.repliesCount}
+        AND ${t.meetingsCount} >= 0 AND ${t.meetingsCount} <= ${t.repliesCount} AND ${t.inboundCount} >= 0
+        AND (${t.inboundMedianMs} IS NULL OR ${t.inboundMedianMs} >= 0)`,
+    ),
+    check("weekly_metrics_bounce_rate_valid", sql`${t.bounceRate} >= 0 AND ${t.bounceRate} <= 1`),
+    check("weekly_metrics_computed_at_utc", utcTimestamp(t.computedAt)),
+  ],
+);
+
 export const events = sqliteTable(
   "events",
   {
@@ -319,4 +599,11 @@ export type Suppression = typeof suppression.$inferSelect;
 export type Run = typeof runs.$inferSelect;
 export type ProviderRawLog = typeof providerRawLogs.$inferSelect;
 export type EnrichmentAttempt = typeof enrichmentAttempts.$inferSelect;
+export type Draft = typeof drafts.$inferSelect;
+export type Approval = typeof approvals.$inferSelect;
+export type Send = typeof sends.$inferSelect;
+export type Reply = typeof replies.$inferSelect;
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
+export type WeeklyMetrics = typeof weeklyMetrics.$inferSelect;
+export type InboundLead = typeof inboundLeads.$inferSelect;
 export type EventLogEntry = typeof events.$inferSelect;

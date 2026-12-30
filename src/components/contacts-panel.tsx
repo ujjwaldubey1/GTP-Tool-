@@ -117,7 +117,7 @@ export function ContactsPanel({ contacts }: { contacts: ContactRow[] }) {
   return (
     <Panel title={`Contacts${contacts.length ? ` (${contacts.length})` : ""}`}>
       {contacts.length === 0 ? (
-        <EmptyState title="No contacts yet" hint="Use Enrich Contacts on a qualified account to find decision-makers." />
+        <EmptyState title="No contacts yet" hint="Run Qualification, then use Enrich Contacts on a shortlisted account." />
       ) : (
         <div className="max-h-[28rem] overflow-auto">
           <Table className="text-xs">

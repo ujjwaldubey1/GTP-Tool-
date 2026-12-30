@@ -1,4 +1,5 @@
-import { and, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import type { ResearchBrief, ValidatorCheck } from "../drafting/types";
 import {
   evaluateContactability,
   getContactability,
@@ -27,6 +28,8 @@ import {
   actorSchema,
   attemptInputSchema,
   personEmailSchema,
+  qualificationInputSchema,
+  type QualificationInput,
   personSourceSchema,
   type PersonSourceInput,
   type AttemptInput,
@@ -53,8 +56,12 @@ import {
   type SuppressionInput,
 } from "../domain/validation";
 import type { Connection, Db, Tx } from "./client";
+import { createInboundRepository } from "./inbound";
+import { createProductionRepository } from "./production";
+import { createOutboundRepository } from "./outbound";
 import {
   accounts,
+  drafts,
   enrichmentAttempts,
   events,
   outreachOpportunities,
@@ -64,6 +71,7 @@ import {
   signals,
   suppression,
   type Account,
+  type Draft,
   type EnrichmentAttempt,
   type EventLogEntry,
   type OutreachOpportunity,
@@ -80,6 +88,26 @@ export type MutationResult<T> =
   | { outcome: "created" | "updated" | "held"; record: T; reason: string }
   | { outcome: "duplicate"; record: T; reason: string }
   | { outcome: "suppressed" | "rejected"; record: null; reason: string };
+
+export type DraftInput = {
+  accountId: number;
+  personId: number | null;
+  signalId: number | null;
+  status: Draft["status"];
+  subject?: string | null;
+  body?: string | null;
+  wordCount?: number | null;
+  sentenceCount?: number | null;
+  citedSignalUrl?: string | null;
+  citedProofUrl?: string | null;
+  researchBrief?: ResearchBrief | null;
+  validatorChecks?: ValidatorCheck[] | null;
+  dropReason?: string | null;
+  providerName: string;
+  modelName: string;
+  outcome: Outcome;
+  details?: Record<string, unknown>;
+};
 
 type EventInput = {
   entityType: EntityType;
@@ -347,6 +375,43 @@ export function createRepository(connection: Connection) {
     });
   }
 
+  /** Stores the latest qualification decision. Suppression always wins. */
+  function recordQualification(input: QualificationInput, ctx: Context): MutationResult<Account> {
+    return mutate(ctx, "account", "account.qualify", (tx, log) => {
+      const parsed = qualificationInputSchema.safeParse(input);
+      if (!parsed.success) return finish<Account>(log, "rejected", null, describeIssues(parsed.error));
+      const account = accountById(tx, parsed.data.accountId);
+      if (!account) return finish<Account>(log, "rejected", null, "account not found");
+
+      let { status, score, reasons } = parsed.data;
+      const blocked = findDomainSuppression(tx, account.domain);
+      if (blocked && status !== "suppressed") {
+        status = "suppressed";
+        score = null;
+        reasons = [suppressedReason(blocked)];
+      }
+      const record = tx
+        .update(accounts)
+        .set({ qualificationStatus: status, qualificationScore: score, qualificationReasons: reasons, qualifiedAt: nowUtc() })
+        .where(eq(accounts.id, account.id))
+        .returning()
+        .get();
+      const outcome = status === "suppressed" ? "suppressed" : status === "shortlisted" ? "updated" : "held";
+      log({
+        outcome,
+        entityId: account.id,
+        details: {
+          reason: `${status}${score === null ? "" : ` (${score})`}: ${reasons[0]}`,
+          domain: account.domain,
+          qualificationStatus: status,
+          qualificationScore: score,
+          reasons,
+        },
+      });
+      return { outcome: status === "shortlisted" ? "updated" : "held", record, reason: reasons[0] };
+    });
+  }
+
   function listAccounts(query: { search?: string } = {}): Account[] {
     const { search } = accountQuerySchema.parse(query);
     if (!search) return db.select().from(accounts).orderBy(desc(accounts.id)).all();
@@ -375,7 +440,12 @@ export function createRepository(connection: Connection) {
       .where(inArray(accounts.status, ["new", "qualified"]))
       .orderBy(accounts.id)
       .all()
-      .filter((account) => !findDomainSuppression(db, account.domain));
+      .filter(
+        (account) =>
+          account.qualificationStatus !== "disqualified" &&
+          account.qualificationStatus !== "suppressed" &&
+          !findDomainSuppression(db, account.domain),
+      );
   }
 
   // ---------- people ----------
@@ -761,7 +831,7 @@ export function createRepository(connection: Connection) {
         return finish<OutreachOpportunity>(log, "rejected", null, contact.reason);
       }
       const accountHeld = personAccount.status === "held" || personAccount.status === "disqualified";
-      if (personAccount.status === "disqualified") {
+      if (personAccount.status === "disqualified" || personAccount.qualificationStatus === "disqualified") {
         return finish<OutreachOpportunity>(log, "rejected", null, "account is disqualified");
       }
       const queued = contact.decision === "ELIGIBLE" && !accountHeld;
@@ -795,9 +865,172 @@ export function createRepository(connection: Connection) {
           !!person &&
           !!account &&
           (account.status === "new" || account.status === "qualified") &&
+          account.qualificationStatus !== "disqualified" &&
+          account.qualificationStatus !== "suppressed" &&
           contactabilityOf(db, person).decision === "ELIGIBLE"
         );
       });
+  }
+
+  // ---------- drafts ----------
+
+  function opportunityFor(target: Reader, personId: number, signalId: number, sourceUrl: string): OutreachOpportunity | null {
+    return (
+      target
+        .select()
+        .from(outreachOpportunities)
+        .where(
+          and(
+            eq(outreachOpportunities.personId, personId),
+            eq(outreachOpportunities.signalId, signalId),
+            eq(outreachOpportunities.sourceUrl, sourceUrl),
+          ),
+        )
+        .get() ?? null
+    );
+  }
+
+  function activeDraftFor(target: Reader, personId: number, signalId: number, sourceUrl: string): Draft | null {
+    const opportunity = opportunityFor(target, personId, signalId, sourceUrl);
+    if (!opportunity) return null;
+    return target.select().from(drafts).where(and(eq(drafts.opportunityId, opportunity.id), ne(drafts.status, "dropped"))).get() ?? null;
+  }
+
+  function findActiveDraft(personId: number, signalId: number, sourceUrl: string): Draft | null {
+    return activeDraftFor(db, idSchema.parse(personId), idSchema.parse(signalId), sourceUrl);
+  }
+
+  /**
+   * Saves a draft and its event in one transaction. Drafts that reached generation
+   * also get their outreach opportunity in that same transaction.
+   */
+  function saveDraft(input: DraftInput, ctx: Context & { runId: number }): { draft: Draft; outcome: "saved" | "duplicate" } {
+    const action = input.status === "pending_review" ? "draft.create" : "draft.drop";
+    return mutate(ctx, "draft", action, (tx, log) => {
+      const account = accountById(tx, idSchema.parse(input.accountId));
+      if (!account) throw new Error("account not found");
+      const person = personById(tx, input.personId);
+      const signal = signalById(tx, input.signalId);
+      const info = { domain: account.domain, personId: input.personId, signalId: input.signalId, provider: input.providerName, ...input.details };
+
+      let status = input.status;
+      let dropReason = input.dropReason ?? null;
+      let outcome = input.outcome;
+      let opportunity: OutreachOpportunity | null = null;
+
+      if (input.researchBrief && person && signal) {
+        const active = activeDraftFor(tx, person.id, signal.id, signal.sourceUrl);
+        if (active) {
+          log({ outcome: "duplicate", entityId: active.id, details: { ...info, reason: "duplicate_opportunity", dropReason: "duplicate_opportunity" } });
+          return { draft: active, outcome: "duplicate" as const };
+        }
+        const blocked = findPersonSuppression(tx, account, person.email);
+        if (status === "pending_review") {
+          const recheck = blocked
+            ? `suppressed: ${suppressedReason(blocked)}`
+            : account.qualificationStatus !== "shortlisted" || (account.status !== "new" && account.status !== "qualified")
+              ? `not_shortlisted: account is ${account.qualificationStatus ?? "not qualified"}`
+              : getContactability(person).status !== "ELIGIBLE"
+                ? `contact_not_eligible: ${getContactability(person).reason}`
+                : null;
+          if (recheck) {
+            status = "dropped";
+            dropReason = recheck;
+            outcome = blocked ? "suppressed" : "held";
+          }
+        }
+        opportunity = opportunityFor(tx, person.id, signal.id, signal.sourceUrl);
+        if (!opportunity && !blocked) {
+          const eligible = status === "pending_review";
+          opportunity = tx
+            .insert(outreachOpportunities)
+            .values({ personId: person.id, signalId: signal.id, sourceUrl: signal.sourceUrl, status: eligible ? "queued" : "held", createdAt: nowUtc() })
+            .returning()
+            .get();
+          writeEvent(tx, ctx, {
+            entityType: "opportunity",
+            entityId: opportunity.id,
+            action: "opportunity.create",
+            outcome: eligible ? "created" : "held",
+            details: { reason: eligible ? "opportunity queued for drafting" : "opportunity held after a dropped draft", domain: account.domain },
+          });
+        } else if (opportunity && status === "pending_review" && opportunity.status === "held") {
+          opportunity = tx.update(outreachOpportunities).set({ status: "queued" }).where(eq(outreachOpportunities.id, opportunity.id)).returning().get();
+          writeEvent(tx, ctx, {
+            entityType: "opportunity",
+            entityId: opportunity.id,
+            action: "opportunity.queue",
+            outcome: "updated",
+            details: { reason: "opportunity queued for a pending draft", domain: account.domain },
+          });
+        }
+      } else if (status === "dropped") {
+        const previous = tx
+          .select()
+          .from(drafts)
+          .where(and(eq(drafts.accountId, account.id), eq(drafts.status, "dropped"), sql`${drafts.researchBrief} IS NULL`))
+          .all()
+          .find((d) => d.personId === input.personId && d.signalId === input.signalId && d.dropReason === dropReason);
+        if (previous) {
+          log({ outcome, entityId: previous.id, details: { ...info, reason: dropReason, dropReason, repeated: true } });
+          return { draft: previous, outcome: "saved" as const };
+        }
+      }
+
+      const draft = tx
+        .insert(drafts)
+        .values({
+          runId: ctx.runId,
+          opportunityId: opportunity?.id ?? null,
+          accountId: account.id,
+          personId: input.personId,
+          signalId: input.signalId,
+          status,
+          subject: input.subject ?? null,
+          body: input.body ?? null,
+          wordCount: input.wordCount ?? null,
+          sentenceCount: input.sentenceCount ?? null,
+          citedSignalUrl: input.citedSignalUrl ?? null,
+          citedProofUrl: input.citedProofUrl ?? null,
+          researchBrief: input.researchBrief ?? null,
+          validatorChecks: input.validatorChecks ?? null,
+          dropReason,
+          providerName: input.providerName,
+          modelName: input.modelName,
+          createdAt: nowUtc(),
+        })
+        .returning()
+        .get();
+      log({
+        outcome,
+        entityId: draft.id,
+        details: {
+          ...info,
+          reason: dropReason ?? `draft pending review (${draft.wordCount} words, ${draft.sentenceCount} sentences)`,
+          status,
+          ...(dropReason ? { dropReason } : {}),
+          opportunityId: draft.opportunityId,
+        },
+      });
+      return { draft, outcome: "saved" as const };
+    });
+  }
+
+  function listDrafts(filter: { status?: Draft["status"]; runId?: number } = {}): Draft[] {
+    const filters = [
+      filter.status ? eq(drafts.status, filter.status) : undefined,
+      filter.runId ? eq(drafts.runId, idSchema.parse(filter.runId)) : undefined,
+    ].filter((f) => f !== undefined);
+    return db
+      .select()
+      .from(drafts)
+      .where(filters.length ? and(...filters) : undefined)
+      .orderBy(desc(drafts.id))
+      .all();
+  }
+
+  function latestRun(kind: RunKind): Run | null {
+    return db.select().from(runs).where(eq(runs.kind, runKindSchema.parse(kind))).orderBy(desc(runs.id)).limit(1).get() ?? null;
   }
 
   // ---------- suppression ----------
@@ -832,6 +1065,38 @@ export function createRepository(connection: Connection) {
         addedBy: record.addedBy,
       });
     });
+  }
+
+  /** Adds missing entries in one transaction. Existing entries are never changed or removed. */
+  function syncSuppression(entries: SuppressionInput[], ctx: Context): { added: string[]; existing: number } {
+    return mutate(ctx, "suppression", "suppression.sync", (tx, log) => {
+      const added: string[] = [];
+      let existing = 0;
+      for (const entry of entries) {
+        const data = suppressionInputSchema.parse(entry);
+        const found = tx
+          .select({ id: suppression.id })
+          .from(suppression)
+          .where(and(eq(suppression.type, data.type), eq(suppression.value, data.value)))
+          .get();
+        if (found) {
+          existing++;
+          continue;
+        }
+        tx.insert(suppression).values({ ...data, createdAt: nowUtc() }).run();
+        added.push(data.value);
+      }
+      log({
+        outcome: added.length ? "created" : "completed",
+        details: { reason: `synced ${added.length} new, ${existing} already present`, added, existing },
+      });
+      return { added, existing };
+    });
+  }
+
+  function findSuppressionForDomain(domain: string): Suppression | null {
+    const key = normalizeDomain(domain);
+    return key ? findDomainSuppression(db, key) : null;
   }
 
   function listSuppression(): Suppression[] {
@@ -1017,8 +1282,14 @@ export function createRepository(connection: Connection) {
   }
 
   return {
+    ...createOutboundRepository({ db, mutate, writeEvent, findPersonSuppression }),
+    ...createInboundRepository({ db, mutate, writeEvent }),
+    ...createProductionRepository({ db, mutate }),
     createAccount,
     updateAccount,
+    recordQualification,
+    syncSuppression,
+    findSuppressionForDomain,
     listAccounts,
     getAccountByDomain,
     getAccount,
@@ -1042,6 +1313,10 @@ export function createRepository(connection: Connection) {
     createOpportunity,
     listOpportunities,
     listQueuedOpportunities,
+    findActiveDraft,
+    saveDraft,
+    listDrafts,
+    latestRun,
     addSuppression,
     listSuppression,
     isDomainSuppressed,

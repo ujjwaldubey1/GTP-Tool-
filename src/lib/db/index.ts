@@ -1,9 +1,17 @@
-import { DEMO_DB_PATH, isDemoPath, openConnection, resolveDbPath } from "./client";
+import path from "node:path";
+import { DEMO_DB_PATH, isDemoPath, openConnection, resolveDbPath, SANDBOX_DB_PATH } from "./client";
 import { createRepository, type Repository } from "./repository";
 
 export type { Context, MutationResult, Repository } from "./repository";
 export type {
   Account,
+  Approval,
+  Draft,
+  InboundLead,
+  WebhookDelivery,
+  WeeklyMetrics,
+  Reply,
+  Send,
   EnrichmentAttempt,
   EventLogEntry,
   OutreachOpportunity,
@@ -14,7 +22,12 @@ export type {
   Suppression,
 } from "./schema";
 
-export { DEMO_DB_PATH };
+export { DEMO_DB_PATH, SANDBOX_DB_PATH };
+
+/** Live sending is never allowed on the demo or sandbox databases. */
+export function isTestDataset(dbPath: string): boolean {
+  return isDemoPath(dbPath) || path.resolve(dbPath) === path.resolve(SANDBOX_DB_PATH);
+}
 
 export type Store = {
   repo: Repository;

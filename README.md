@@ -1,23 +1,45 @@
 # Knox Labs GTM
 
-Local GTM engineering workspace. Layer 01 covers state and logs. Layer 02 adds Exa account discovery, buying signals and verified contact enrichment.
+A local-first GTM engineering system for Knox Labs. It finds evidence-backed prospects, qualifies them against written rules and queues short drafts that a named person approves before anything is sent.
+
+## Architecture
+
+```
+1. State and logs     SQLite + Drizzle: dedupe keys, suppression, append-only events
+2. Data and routing   Exa discovery and monitors, email waterfall, verification
+3. Context brain      gtm-brain/: icp, signals, personas, proof, voice, suppression
+4. Coding agent       qualification, scoring, drafting and validation in src/lib
+5. Outbound and CRM   named approval, dry-run sending, replies, CRM export, inbound
+```
+
+Hard limits live in TypeScript and SQLite constraints. Every mutation writes an event in the same transaction.
 
 ## Requirements
 
 - Node.js 24 and npm 11 (verified with Node 24.16.0 and npm 11.13.0)
 - An `EXA_API_KEY` for live discovery and signals. Everything else runs without one.
 
-## Commands
+## Command cheat sheet
 
 ```bash
-npm install          # install dependencies
-npm run db:migrate   # create data/gtm.db and apply migrations
-npm run dev          # open http://localhost:3000
-npm test             # run the Vitest suite
-npm run lint
-npm run typecheck
-npm run build
+npm install                                               # install dependencies
+npm run db:migrate                                        # create data/gtm.db and apply migrations
+npm run dev                                               # open http://localhost:3000
+npm test                                                  # run the Vitest suite
+npm run lint                                              # ESLint
+npm run typecheck                                         # TypeScript
+npm run build                                             # production build
+
+npm run trace:one -- --dry-run                            # discovery and signal scoring
+npm run enrich:one -- nova-vault.example --dry-run        # contact waterfall
+npm run qualify:batch -- --seed-25                        # qualification funnel
+npm run draft:one -- nova-vault.example --dry-run         # validated draft
+npm run export:crm                                        # CRM CSV
+npm run inbound:test -- cto@nova-vault.example --dry-run  # inbound speed-to-lead
+npm run monday:run -- --dry-run                           # weekly loop and metrics
 ```
+
+The `--dry-run` forms above use fictional `.example` data in memory and make no API calls.
 
 ### Demo data
 
@@ -58,6 +80,90 @@ npm run enrich:one -- company.xyz                    # live enrichment of one st
 
 In the app, use Enrich Contacts on a qualified account. Saved people appear in Contacts, where Trail shows each provider attempt.
 
+## Brain and qualification
+
+`gtm-brain/` holds the six context files. Edit them in the Brain tab, which shows a diff before saving.
+
+```bash
+npm run qualify:batch -- --seed-25   # 25 fictional accounts in memory
+npm run qualify:batch                # qualify every account in data/gtm.db
+```
+
+Only shortlisted accounts can be enriched. Use `npm run enrich:one -- company.xyz --override "reason"` to override a hold or disqualification.
+
+## Drafting
+
+```bash
+npm run draft:one -- nova-vault.example --dry-run   # fictional fixture in memory
+npm run draft:one -- company.xyz                    # draft for a stored account
+```
+
+Drafts are saved as `pending_review` or `dropped` and shown in the Drafts tab. Nothing is sent. Set `DRAFT_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`, or `DRAFT_PROVIDER=openai` with `OPENAI_API_KEY`, for live LLM drafts.
+
+## Approval and outbound
+
+Review drafts in the Approval Queue tab and log replies in Sent & Replies. Sending is a dry run unless `ENABLE_LIVE_SEND=true` and `RESEND_API_KEY` and `OUTBOUND_FROM_EMAIL` are set.
+
+```bash
+npm run sandbox                      # four fictional drafts in data/sandbox.db
+npm run send:approved -- --dry-run   # dry-run every approved draft
+npm run export:crm                   # CRM CSV in exports/ (add -- --stdout to print)
+```
+
+## Inbound
+
+`/inbound` takes one work email. The lead is saved first, then enriched, routed to a named owner and summarized in a 5-line brief in the Inbound tab. `EXA_API_KEY` enables live enrichment and `SLACK_INBOUND_WEBHOOK_URL` enables Slack posting.
+
+```bash
+npm run inbound:test -- cto@nova-vault.example --dry-run   # fictional fixture, in-memory
+npm run inbound:test -- you@company.com                    # saves to the configured database
+```
+
+## Production and weekly loop
+
+```bash
+npm run monday:run -- --dry-run   # six fictional accounts in memory
+npm run monday:run                # run against the configured database
+```
+
+`runMondayLoop` runs suppress, qualify, capped enrichment, dedupe, capped drafting and a `weekly_metrics` snapshot. Drafts stop at `pending_review`.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/webhooks/exa-monitor` | Signed Exa Monitor deliveries (`EXA_MONITOR_WEBHOOK_SECRET`) |
+| `POST /api/cron/monday` | Monday loop, `Authorization: Bearer <CRON_SECRET>`. `GET` is accepted for Vercel Cron. |
+| `GET /api/health` | Database, brain files, send mode and integration flags |
+
+### Exa Monitors
+
+Create a search monitor subscribed to `monitor.run.completed` and store its one-time `webhookSecret` in `EXA_MONITOR_WEBHOOK_SECRET`. Each monitor has its own secret, and this receiver checks one. Give the monitor an object `outputSchema` with a `signals` array whose items carry `domain`, `company_name`, `segment`, `signal_type`, `description`, `source_url`, `signal_date` and `evidence_kind`. For a single-company monitor, put `domain` and `signal_type` in the monitor `metadata` instead.
+
+### Scheduling
+
+`vercel.json` schedules `/api/cron/monday` for Mondays at 08:00 UTC. JSON has no comments, so the alternatives are listed here:
+
+- **Trigger.dev or Inngest:** a scheduled task that calls `POST /api/cron/monday` with the bearer header.
+- **Hostinger cron:** `0 8 * * 1 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://your-domain/api/cron/monday`, with the secret read from a protected file on the server.
+
+## Deployment
+
+- **Before exposing the app:** the dashboard and its server actions have no login. Put the app behind authentication, such as a reverse proxy with access control, and leave only `/inbound`, `/api/inbound`, `/api/webhooks/exa-monitor`, `/api/cron/monday` and `/api/health` reachable from outside.
+- **Hostinger or another VPS:** run `npm run build` and `npm start` as one long-running Node process. Keep `GTM_DB_PATH` and `GTM_BRAIN_DIR` on persistent disk and back up the SQLite file.
+- **Vercel:** the cron entry works there, but SQLite files and editable brain files do not persist on serverless functions. Move storage first.
+- **Supabase Postgres migration:** port `src/lib/db/schema.ts` to Drizzle's Postgres types, rewrite the SQLite triggers as Postgres functions, and make the repository async. Callers only use `src/lib/db/`, so the change stays mostly in that folder.
+
+## Five-minute interview walkthrough
+
+Prepare with `npm run sandbox`, then start the app on that database in PowerShell: `$env:GTM_DB_PATH="data/sandbox.db"; npm run dev`.
+
+1. **0:00 Problem.** Knox Labs sells security work to teams with a public reason to need it now. Show the Workspace tab and the activity log.
+2. **0:45 Evidence.** Open an account to show its dated, linked signal. Explain "no link, no signal" and suppression first.
+3. **1:30 Rules.** Open the Brain tab and the Qualification tab. Rules live in files and are enforced in code.
+4. **2:15 Drafts and approval.** Show a draft's validator checks, approve it in the Approval Queue and dry-run send it.
+5. **3:15 Inbound.** Submit `cto@nova-vault.example` and `alex.dev@gmail.com` in the Inbound tab and expand both briefs.
+6. **4:00 Weekly loop.** In Weekly & Ops, run the Monday loop and point out the funnel, the KPIs and the health pills.
+7. **4:45 Close.** Run `npm test` and explain that automation stops at human approval.
+
 ## CSV import
 
 Required header: `name,website,segment,source_url,source_date`
@@ -77,6 +183,13 @@ Required header: `name,website,segment,source_url,source_date`
 | `src/lib/scoring/` | Signal scoring and "Why now" |
 | `src/lib/discovery/` | Discovery, signal lookup and trace runs |
 | `src/lib/enrichment/` | Email waterfall, verification rules and bounce health |
+| `gtm-brain/` | Six context files |
+| `src/lib/brain/` | Brain schemas, loading, saving and suppression sync |
+| `src/lib/qualification/` | Qualification engine and fixtures |
+| `src/lib/drafting/` | Research briefs, draft providers, validator and engine |
+| `src/lib/outbound/` | Approval, sending, replies and CRM export |
+| `src/lib/inbound/` | Inbound capture, enrichment, routing and briefs |
+| `src/lib/production/` | Webhooks, Monday loop, weekly metrics and health |
 | `src/app/`, `src/components/` | Dashboard and server actions |
 | `scripts/` | Migrate, seed and export commands |
 | `tests/` | Vitest suite |

@@ -1,13 +1,20 @@
 import { connection } from "next/server";
 import { Dashboard } from "@/components/dashboard";
-import { getStore } from "@/lib/db";
+import { inspectBrain } from "@/lib/brain/loader";
+import { parseBrainFile } from "@/lib/brain/schemas";
+import { getStore, isTestDataset } from "@/lib/db";
+import { loadDraftsView } from "@/lib/drafting/view";
+import { loadInboundView } from "@/lib/inbound/view";
+import { loadProductionView } from "@/lib/production/view";
+import { loadOutboundView } from "@/lib/outbound/view";
 import { getBounceHealth } from "@/lib/enrichment/bounce-health";
 import { isQualifiedForEnrichment } from "@/lib/enrichment/waterfall";
 import { loadProviderConfig, providerReady } from "@/lib/providers";
 import { enrichmentReadiness, loadEnrichmentConfig } from "@/lib/providers/enrichment";
 
-export default async function Page() {
+export default async function Page({ searchParams }: PageProps<"/">) {
   await connection();
+  const { tab } = await searchParams;
   const { repo, demo, path } = getStore();
   const signals = repo.listSignals();
   const enrichmentConfig = loadEnrichmentConfig();
@@ -18,7 +25,7 @@ export default async function Page() {
     return {
       ...account,
       suppressed,
-      enrichable: !suppressed && isQualifiedForEnrichment(account, own, enrichmentConfig.caps.minSignalScore).ok,
+      enrichable: !suppressed && account.qualificationStatus === "shortlisted" && isQualifiedForEnrichment(account, own, enrichmentConfig.caps.minSignalScore).ok,
       signalCount: own.length,
       topScore: scores.length ? Math.max(...scores) : null,
     };
@@ -33,6 +40,9 @@ export default async function Page() {
     contactability: repo.getPersonContactability(person.id),
   }));
   const readiness = enrichmentReadiness(enrichmentConfig, config.exa.apiKey);
+  const brain = inspectBrain();
+  const icp = parseBrainFile("icp.md", brain.find((f) => f.filename === "icp.md")!.content);
+  const drafts = loadDraftsView(repo, demo);
   return (
     <Dashboard
       demo={demo}
@@ -46,6 +56,13 @@ export default async function Page() {
       enrichment={demo ? { live: false, missing: ["main dataset"] } : { live: readiness.ready, missing: readiness.missing }}
       suppression={repo.listSuppression()}
       events={repo.listEvents({ limit: 100 })}
+      brain={brain}
+      minScore={icp.ok ? icp.file.data.min_score : null}
+      drafts={drafts}
+      outbound={loadOutboundView(repo, drafts.drafts, isTestDataset(path))}
+      inbound={loadInboundView(repo, isTestDataset(path))}
+      production={loadProductionView(repo)}
+      initialTab={typeof tab === "string" ? tab : undefined}
     />
   );
 }
