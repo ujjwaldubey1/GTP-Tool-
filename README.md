@@ -71,7 +71,7 @@ In the app, use the Discover panel and the Trace Signals button on an account ro
 
 ## Contact enrichment
 
-Live enrichment needs `EXA_API_KEY`, at least one of `PROSPEO_API_KEY` or `HUNTER_API_KEY`, and `MILLIONVERIFIER_API_KEY`.
+Live enrichment needs `EXA_API_KEY` or `HUNTER_API_KEY`, at least one of `PROSPEO_API_KEY` or `HUNTER_API_KEY`, and `ZEROBOUNCE_API_KEY` (or `HUNTER_API_KEY` / `MILLIONVERIFIER_API_KEY` as verifier fallback).
 
 ```bash
 npm run enrich:one -- nova-vault.example --dry-run   # fictional fixtures, no API calls

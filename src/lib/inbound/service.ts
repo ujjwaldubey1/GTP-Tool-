@@ -73,7 +73,7 @@ function resolve(options: InboundOptions): Deps {
 function message(error: unknown): string {
   const status = (error as { statusCode?: unknown } | null)?.statusCode;
   let text = error instanceof Error ? (error.cause instanceof Error ? error.cause.message : error.message.split("\nparams:")[0]) : String(error);
-  for (const secret of [process.env.EXA_API_KEY, process.env.SLACK_INBOUND_WEBHOOK_URL]) {
+  for (const secret of [process.env.EXA_API_KEY, process.env.HUNTER_API_KEY, process.env.SLACK_INBOUND_WEBHOOK_URL]) {
     if (secret && secret.trim().length >= 4) text = text.split(secret.trim()).join("[redacted]");
   }
   return (typeof status === "number" ? `HTTP ${status}: ${text}` : text).slice(0, 300);
@@ -81,8 +81,11 @@ function message(error: unknown): string {
 
 function scrub(value: unknown): unknown {
   let json = JSON.stringify(value ?? null);
-  const key = process.env.EXA_API_KEY?.trim();
-  if (key && key.length >= 4) json = json.split(key).join("[redacted]");
+  for (const secret of [process.env.EXA_API_KEY, process.env.HUNTER_API_KEY, process.env.ZEROBOUNCE_API_KEY]) {
+    const key = secret?.trim();
+    if (key && key.length >= 4) json = json.split(key).join("[redacted]").split(encodeURIComponent(key)).join("[redacted]");
+  }
+  json = json.replace(/([?&](?:api_key|api)=)[^&"]*/gi, "$1[redacted]");
   return JSON.parse(json);
 }
 

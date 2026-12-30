@@ -2,6 +2,7 @@ import { EVIDENCE_KINDS, SIGNAL_TYPES, type EvidenceKind } from "../domain/const
 import { normalizeDate, normalizeDomain, normalizeUrl } from "../domain/normalize";
 import { loadProviderConfig } from "../providers/config";
 import { createExaClient, type ExaSearchClient, type ExaSearchOptions } from "../providers/exa";
+import { FallbackInboundProvider, HunterCompanyProvider } from "../providers/hunter-company";
 import type { InboundEnrichment, InboundEnrichmentProvider, InboundLookupResult } from "./types";
 
 const str = (description: string) => ({ type: "string", description });
@@ -159,5 +160,9 @@ export class DryRunInboundProvider implements InboundEnrichmentProvider {
 
 export function getInboundProvider(timeoutMs: number, env: Record<string, string | undefined> = process.env): InboundEnrichmentProvider {
   const { exa } = loadProviderConfig(env);
-  return exa.apiKey ? new ExaInboundProvider(createExaClient({ ...exa, timeoutMs })) : new DryRunInboundProvider();
+  const hunterKey = env.HUNTER_API_KEY?.trim() || null;
+  const hunter = hunterKey ? new HunterCompanyProvider(hunterKey, fetch, Math.min(timeoutMs, 10_000)) : null;
+  if (exa.apiKey) return new FallbackInboundProvider(new ExaInboundProvider(createExaClient({ ...exa, timeoutMs })), hunter);
+  if (hunter) return hunter;
+  return new DryRunInboundProvider();
 }

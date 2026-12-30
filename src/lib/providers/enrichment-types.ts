@@ -53,13 +53,14 @@ export type EnrichmentCaps = {
 };
 
 export type FinderName = "prospeo" | "hunter";
-export type VerifierName = "millionverifier";
+export type VerifierName = "zerobounce" | "hunter" | "millionverifier";
 
 export type EnrichmentConfig = {
   caps: EnrichmentCaps;
   finderOrder: FinderName[];
-  verifier: VerifierName;
-  keys: { prospeo: string | null; hunter: string | null; millionverifier: string | null };
+  verifier: VerifierName | "auto";
+  keys: { prospeo: string | null; hunter: string | null; millionverifier: string | null; zerobounce: string | null };
+  zerobounceBaseUrl: string;
   timeoutMs: number;
 };
 

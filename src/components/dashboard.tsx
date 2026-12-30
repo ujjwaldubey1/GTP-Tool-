@@ -7,7 +7,7 @@ import { BounceHealthCard, ContactsPanel, EnrichmentResultDrawer, type ContactRo
 import type { BounceHealth } from "@/lib/enrichment/bounce-health";
 import { BrainEditor } from "@/components/brain-editor";
 import { DraftsPanel } from "@/components/drafts-panel";
-import { ApprovalQueue } from "@/components/approval-queue";
+import { ApprovalQueue, pill, TONE } from "@/components/approval-queue";
 import { SentPanel } from "@/components/sent-panel";
 import { InboundPanel } from "@/components/inbound-panel";
 import type { InboundView } from "@/lib/inbound/view";
@@ -200,6 +200,19 @@ export function Dashboard({ demo, dbPath, operator, stats, accounts, provider, c
         {tab === "ops" && <OpsPanel view={production} />}
         {tab === "qualification" && <QualificationPanel accounts={accounts} minScore={minScore} onOpen={setReasonsId} />}
         <div hidden={tab !== "workspace"} className="grid gap-4">
+        <div className="flex flex-wrap gap-1.5" aria-label="Provider status">
+          {(
+            [
+              ["Exa", production.health.integrations.exaConfigured],
+              ["Hunter", production.health.integrations.hunterConfigured],
+              ["ZeroBounce", production.health.integrations.zerobounceConfigured],
+            ] as const
+          ).map(([label, live]) => (
+            <span key={label} className={cn(pill, !demo && live ? TONE.sky : TONE.amber)}>
+              {label} {!demo && live ? "Live" : "Dry-run"}
+            </span>
+          ))}
+        </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           {cards.map((card) => (
             <div key={card.label} className="rounded-lg border bg-card px-4 py-3">

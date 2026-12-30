@@ -10,6 +10,8 @@ export type HealthReport = {
   liveSend: boolean;
   integrations: {
     exaConfigured: boolean;
+    hunterConfigured: boolean;
+    zerobounceConfigured: boolean;
     llmConfigured: boolean;
     webhookSecretConfigured: boolean;
     cronSecretConfigured: boolean;
@@ -45,6 +47,8 @@ export function checkHealth(options: { repo?: Repository; brainDir?: string; env
     liveSend: isLiveSendEnabled(env),
     integrations: {
       exaConfigured: has("EXA_API_KEY"),
+      hunterConfigured: has("HUNTER_API_KEY"),
+      zerobounceConfigured: has("ZEROBOUNCE_API_KEY"),
       llmConfigured: has("ANTHROPIC_API_KEY") || has("OPENAI_API_KEY"),
       webhookSecretConfigured: has("EXA_MONITOR_WEBHOOK_SECRET"),
       cronSecretConfigured: has("CRON_SECRET"),

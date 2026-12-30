@@ -1,9 +1,15 @@
+import { isSharedInbox } from "../enrichment/waterfall";
 import { ProviderError, type EmailFinderProvider, type EmailFinderResult, type FinderName, type FinderPerson } from "./enrichment-types";
-import { linkedinUrl, requestJson, type FetchLike } from "./http";
+import { linkedinUrl, requestJson, splitPersonName, type FetchLike } from "./http";
 
 export const DEFAULT_FINDER_ORDER: FinderName[] = ["prospeo", "hunter"];
+export const HUNTER_TIMEOUT_MS = 10_000;
 
 const asEmail = (v: unknown) => (typeof v === "string" && v.trim() && !v.includes("*") ? v.trim() : null);
+
+function hunterErrorId(body: Record<string, unknown>): string {
+  return (body.errors as { id?: string }[] | undefined)?.[0]?.id ?? "error";
+}
 
 export class ProspeoEmailFinder implements EmailFinderProvider {
   readonly name = "prospeo";
@@ -42,11 +48,12 @@ export class HunterEmailFinder implements EmailFinderProvider {
   constructor(
     private readonly apiKey: string,
     private readonly fetcher: FetchLike = fetch,
-    private readonly timeoutMs = 30_000,
+    private readonly timeoutMs = HUNTER_TIMEOUT_MS,
   ) {}
 
   async findEmail(person: FinderPerson, domain: string): Promise<EmailFinderResult> {
-    const params = new URLSearchParams({ domain, full_name: person.name });
+    const { firstName, lastName } = splitPersonName(person.name);
+    const params = new URLSearchParams({ domain, first_name: firstName, last_name: lastName });
     const linkedin = linkedinUrl(person.profileUrl);
     if (linkedin) params.set("linkedin_handle", linkedin);
     const { status, body } = await requestJson(
@@ -56,12 +63,12 @@ export class HunterEmailFinder implements EmailFinderProvider {
       this.timeoutMs,
     );
     if (status === 451) return { email: null, raw: body, optedOut: true };
-    if (status === 404) return { email: null, raw: body };
-    if (status >= 400) {
-      const id = (body.errors as { id?: string }[] | undefined)?.[0]?.id ?? "error";
-      throw new ProviderError(`hunter HTTP ${status}: ${id}`, body);
-    }
-    return { email: asEmail((body.data as { email?: unknown } | undefined)?.email), raw: body };
+    if (status === 404 || status === 202) return { email: null, raw: body };
+    if (status === 429) throw new ProviderError("hunter HTTP 429: rate limited", body);
+    if (status >= 400) throw new ProviderError(`hunter HTTP ${status}: ${hunterErrorId(body)}`, body);
+    const email = asEmail((body.data as { email?: unknown } | undefined)?.email);
+    if (email && isSharedInbox(email)) return { email: null, raw: body };
+    return { email, raw: body };
   }
 }
 

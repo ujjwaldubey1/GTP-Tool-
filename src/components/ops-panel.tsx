@@ -18,8 +18,13 @@ const time = (iso: string) => `${iso.slice(0, 16).replace("T", " ")}Z`;
 
 const DELIVERY_TONE: Record<WebhookStatus, string> = { processed: TONE.green, duplicate: TONE.amber, rejected: TONE.amber, invalid_signature: TONE.red };
 
-const INTEGRATIONS: [keyof HealthReport["integrations"], string][] = [
+const LIVE_PROVIDERS: [keyof HealthReport["integrations"], string][] = [
   ["exaConfigured", "Exa"],
+  ["hunterConfigured", "Hunter"],
+  ["zerobounceConfigured", "ZeroBounce"],
+];
+
+const INTEGRATIONS: [keyof HealthReport["integrations"], string][] = [
   ["llmConfigured", "LLM"],
   ["webhookSecretConfigured", "Webhook secret"],
   ["cronSecretConfigured", "Cron secret"],
@@ -183,6 +188,11 @@ export function OpsPanel({ view }: { view: ProductionView }) {
             <span className={cn(pill, health.db.reachable ? TONE.green : TONE.red)}>DB {health.db.reachable ? "reachable" : "unreachable"}</span>
             <span className={cn(pill, health.brain.valid ? TONE.green : TONE.red)}>Brain files {health.brain.validFiles}/{health.brain.totalFiles}</span>
             <SendModeBadge live={health.liveSend} />
+            {LIVE_PROVIDERS.map(([key, label]) => (
+              <span key={key} className={cn(pill, health.integrations[key] ? TONE.sky : TONE.amber)}>
+                {label} {health.integrations[key] ? "Live" : "Dry-run"}
+              </span>
+            ))}
             {INTEGRATIONS.map(([key, label]) => (
               <span key={key} className={cn(pill, health.integrations[key] ? TONE.sky : TONE.zinc)}>
                 {label} {health.integrations[key] ? "set" : "not set"}

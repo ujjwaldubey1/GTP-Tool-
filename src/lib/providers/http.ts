@@ -25,5 +25,30 @@ export async function requestJson(
 }
 
 export function linkedinUrl(profileUrl: string | null): string | null {
-  return profileUrl && /^https:\/\/linkedin\.com\/in\/[^/]+/.test(profileUrl) ? profileUrl : null;
+  return profileUrl && /^https:\/\/(?:www\.)?linkedin\.com\/in\/[^/]+/.test(profileUrl) ? profileUrl : null;
+}
+
+const SECRET_QUERY = /([?&](?:api_key|api|access_token|token|key)=)[^&]*/gi;
+
+/** Strip secret query parameters from a URL before it is logged or thrown. */
+export function redactUrl(url: string): string {
+  return url.replace(SECRET_QUERY, "$1[redacted]");
+}
+
+export function redactSecrets<T>(value: T, secrets: string[]): T {
+  const active = secrets.filter((s) => s.length >= 4);
+  if (value === undefined || value === null) return value;
+  let text = typeof value === "string" ? value : JSON.stringify(value);
+  text = redactUrl(text);
+  for (const secret of active) {
+    text = text.split(secret).join("[redacted]").split(encodeURIComponent(secret)).join("[redacted]");
+  }
+  return (typeof value === "string" ? text : JSON.parse(text)) as T;
+}
+
+export function splitPersonName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: "", lastName: "" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: parts[0] };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
 }

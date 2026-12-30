@@ -1,12 +1,22 @@
-import { DEFAULT_FINDER_ORDER, HunterEmailFinder, MockEmailFinder, ProspeoEmailFinder } from "./email-finders";
-import { MillionVerifierProvider, MockEmailVerifier } from "./email-verifiers";
-import type { EmailFinderProvider, EnrichmentCaps, EnrichmentConfig, EnrichmentProviders, FinderName } from "./enrichment-types";
+import { DEFAULT_FINDER_ORDER, HunterEmailFinder, MockEmailFinder, ProspeoEmailFinder, HUNTER_TIMEOUT_MS } from "./email-finders";
+import {
+  DEFAULT_ZEROBOUNCE_BASE_URL,
+  HunterEmailVerifier,
+  MillionVerifierProvider,
+  MockEmailVerifier,
+  ZeroBounceEmailVerifier,
+} from "./email-verifiers";
+import type { EmailFinderProvider, EnrichmentCaps, EnrichmentConfig, EnrichmentProviders, FinderName, VerifierName } from "./enrichment-types";
 import { loadProviderConfig } from "./config";
 import { createExaClient } from "./exa";
 import { ExaPeopleProvider, MockPeopleProvider } from "./exa-people";
+import { FallbackPeopleProvider, HunterDomainSearchPeopleProvider } from "./hunter-people";
+import type { PeopleDiscoveryProvider } from "./enrichment-types";
 
 export const DEFAULT_ENRICHMENT_CAPS: EnrichmentCaps = { maxEnrichmentsPerRun: 10, maxPeoplePerAccount: 3, minSignalScore: 60 };
 export const ENRICHMENT_CEILINGS = { maxEnrichmentsPerRun: 50, maxPeoplePerAccount: 10 };
+
+const VERIFIERS: VerifierName[] = ["zerobounce", "hunter", "millionverifier"];
 
 function readInt(raw: string | undefined, fallback: number, min: number, max: number): number {
   const value = raw?.trim();
@@ -23,8 +33,10 @@ export function loadEnrichmentConfig(env: Record<string, string | undefined> = p
   for (const name of order) {
     if (!DEFAULT_FINDER_ORDER.includes(name as FinderName)) throw new Error(`Unknown email finder "${name}"`);
   }
-  const verifier = env.EMAIL_VERIFIER?.trim().toLowerCase() || "millionverifier";
-  if (verifier !== "millionverifier") throw new Error(`Unknown email verifier "${verifier}"`);
+  const rawVerifier = env.EMAIL_VERIFIER?.trim().toLowerCase() || "auto";
+  if (rawVerifier !== "auto" && !VERIFIERS.includes(rawVerifier as VerifierName)) {
+    throw new Error(`Unknown email verifier "${rawVerifier}"`);
+  }
   return {
     caps: {
       maxEnrichmentsPerRun: readInt(env.MAX_ENRICHMENTS_PER_RUN, DEFAULT_ENRICHMENT_CAPS.maxEnrichmentsPerRun, 1, ENRICHMENT_CEILINGS.maxEnrichmentsPerRun),
@@ -32,24 +44,48 @@ export function loadEnrichmentConfig(env: Record<string, string | undefined> = p
       minSignalScore: readInt(env.MIN_SIGNAL_SCORE_FOR_ENRICHMENT, DEFAULT_ENRICHMENT_CAPS.minSignalScore, 0, 100),
     },
     finderOrder: [...new Set(order)] as FinderName[],
-    verifier,
+    verifier: rawVerifier as EnrichmentConfig["verifier"],
     keys: {
       prospeo: env.PROSPEO_API_KEY?.trim() || null,
       hunter: env.HUNTER_API_KEY?.trim() || null,
       millionverifier: env.MILLIONVERIFIER_API_KEY?.trim() || null,
+      zerobounce: env.ZEROBOUNCE_API_KEY?.trim() || null,
     },
+    zerobounceBaseUrl: env.ZEROBOUNCE_BASE_URL?.trim() || DEFAULT_ZEROBOUNCE_BASE_URL,
     timeoutMs: 30_000,
   };
 }
 
+export function selectVerifierName(config: EnrichmentConfig): VerifierName | null {
+  if (config.verifier !== "auto") {
+    if (config.verifier === "zerobounce") return config.keys.zerobounce ? "zerobounce" : null;
+    if (config.verifier === "hunter") return config.keys.hunter ? "hunter" : null;
+    return config.keys.millionverifier ? "millionverifier" : null;
+  }
+  if (config.keys.zerobounce) return "zerobounce";
+  if (config.keys.hunter) return "hunter";
+  if (config.keys.millionverifier) return "millionverifier";
+  return null;
+}
+
 export function enrichmentReadiness(config: EnrichmentConfig, exaKey: string | null): { ready: boolean; missing: string[] } {
   const missing: string[] = [];
-  if (!exaKey) missing.push("EXA_API_KEY");
+  if (!exaKey && !config.keys.hunter) missing.push("EXA_API_KEY");
   if (!config.finderOrder.some((f) => config.keys[f])) {
     missing.push(config.finderOrder.map((f) => `${f.toUpperCase()}_API_KEY`).join(" or "));
   }
-  if (!config.keys.millionverifier) missing.push("MILLIONVERIFIER_API_KEY");
+  if (!selectVerifierName(config)) missing.push("MILLIONVERIFIER_API_KEY");
   return { ready: missing.length === 0, missing };
+}
+
+function peopleProvider(exaKey: string | null, hunterKey: string | null, searchType: "deep" | "deep-reasoning"): PeopleDiscoveryProvider {
+  const hunter = hunterKey ? new HunterDomainSearchPeopleProvider(hunterKey, fetch, HUNTER_TIMEOUT_MS) : null;
+  if (exaKey) {
+    const exa = loadProviderConfig({ EXA_API_KEY: exaKey }).exa;
+    return new FallbackPeopleProvider(new ExaPeopleProvider(createExaClient({ ...exa, apiKey: exaKey, searchType }), searchType), hunter);
+  }
+  if (hunter) return hunter;
+  throw new Error("Missing EXA_API_KEY or HUNTER_API_KEY");
 }
 
 export function getEnrichmentProviders(env: Record<string, string | undefined> = process.env): EnrichmentProviders {
@@ -62,12 +98,21 @@ export function getEnrichmentProviders(env: Record<string, string | undefined> =
   for (const name of config.finderOrder) {
     const key = config.keys[name];
     if (!key) continue;
-    finders.push(name === "prospeo" ? new ProspeoEmailFinder(key, fetch, config.timeoutMs) : new HunterEmailFinder(key, fetch, config.timeoutMs));
+    finders.push(name === "prospeo" ? new ProspeoEmailFinder(key, fetch, config.timeoutMs) : new HunterEmailFinder(key, fetch, HUNTER_TIMEOUT_MS));
   }
+
+  const verifierName = selectVerifierName(config)!;
+  const verifier =
+    verifierName === "zerobounce"
+      ? new ZeroBounceEmailVerifier(config.keys.zerobounce!, fetch, HUNTER_TIMEOUT_MS, config.zerobounceBaseUrl)
+      : verifierName === "hunter"
+        ? new HunterEmailVerifier(config.keys.hunter!, fetch, HUNTER_TIMEOUT_MS)
+        : new MillionVerifierProvider(config.keys.millionverifier!, fetch, config.timeoutMs);
+
   return {
-    people: new ExaPeopleProvider(createExaClient(exa), exa.searchType),
+    people: peopleProvider(exa.apiKey, config.keys.hunter, exa.searchType),
     finders,
-    verifier: new MillionVerifierProvider(config.keys.millionverifier!, fetch, config.timeoutMs),
+    verifier,
     secrets: [exa.apiKey, ...Object.values(config.keys)].filter((k): k is string => !!k),
     dryRun: false,
   };

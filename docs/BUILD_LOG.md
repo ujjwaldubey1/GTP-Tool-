@@ -403,3 +403,28 @@ Status: implemented and tested. No real email was sent.
 - `npm run build`: succeeded.
 - `npm run monday:run -- --dry-run`: 4 drafts queued, 0 emails sent.
 - Browser and endpoint check on a temporary database: health, signed and duplicate webhooks, 401 responses and the Weekly & Ops tab worked.
+
+## Hunter.io v2 and ZeroBounce v2 integration (2026-12-30)
+
+Status: implemented and tested with mocked HTTP. Live paid calls were not made in Vitest.
+
+### Decisions
+
+- Layer 02 keeps the existing `PeopleDiscoveryProvider`, `EmailFinderProvider` and `EmailVerifierProvider` interfaces. Hunter and ZeroBounce sit behind those adapters.
+- Hunter Email Finder sends `first_name` and `last_name`, uses a 10s timeout and the `X-API-KEY` header, and drops shared inboxes before returning a hit.
+- People discovery asks Exa first. Hunter Domain Search (`type=personal`) runs only when Exa returns no decision-makers. Titles are matched against `gtm-brain/personas.md`. `linkedin` or `sources[0].uri` is stored as `source_url`.
+- Email finder order stays `prospeo,hunter` unless `EMAIL_FINDER_ORDER` changes it. Finders without a key are skipped. The waterfall stops at the first usable email and never guesses.
+- Verifier auto-selection: `ZEROBOUNCE_API_KEY` first, then Hunter Email Verifier if ZeroBounce is unset, then MillionVerifier if that legacy key is the only verifier key. `--dry-run` still uses fixtures.
+- ZeroBounce `catch-all` maps to `catch_all` (HOLD). `spamtrap`, `abuse` and `do_not_mail` map to `invalid` (DROP_EMAIL). `{ error }` bodies and HTTP 429 become non-secret failures and leave the email unchecked.
+- ZeroBounce puts `api_key` in the query string. Request URLs are never stored. Keys are redacted from attempts, events, raw logs, health output and thrown errors.
+- `GET /api/health` reports `exaConfigured`, `hunterConfigured` and `zerobounceConfigured` as booleans. Workspace and Weekly & Ops show Live or Dry-run for those three providers.
+- Inbound company lookup falls back to Hunter `GET /companies/find` only when Exa misses and `HUNTER_API_KEY` is set.
+- `.gitattributes` keeps `gtm-brain/*.md` on LF so the existing Windows checkout does not break the Step 4 frontmatter test.
+
+### Verification
+
+- `npm run lint`: exit 0.
+- `npm run typecheck`: exit 0.
+- `npm test`: 166 passed (157 existing, 9 Hunter/ZeroBounce).
+- `npm run build`: succeeded.
+- Vitest used mocked `fetch` only. No live Hunter or ZeroBounce calls were made.
