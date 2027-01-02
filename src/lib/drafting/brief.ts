@@ -8,7 +8,9 @@ import { isSharedInbox } from "../enrichment/waterfall";
 import { findDisqualifiers, scoreAccount } from "../qualification/engine";
 import { buildWhyNow } from "../scoring/signals";
 import { contentWords, countWords, findBannedPhrases, findProducts, hasWords, splitSentences, stem } from "./text";
-import type { BriefPersona, BriefProof, BriefResult, GateReason, VoiceConstraints } from "./types";
+import { DRAFT_LIMITS as VOICE_CEILING } from "../domain/constants";
+import { presetLimits, type WorkspaceVoiceSettings } from "./styles";
+import type { BriefPersona, BriefProof, BriefResult, GateReason, VoiceConstraints, VoiceExampleBrief } from "./types";
 
 export type GateContext = {
   /** Reason from the database suppression list, if any. */
@@ -18,17 +20,38 @@ export type GateContext = {
   /** All signals for the account, used to recheck disqualifiers. */
   signals?: Signal[];
   now?: Date;
+  voice?: {
+    settings: WorkspaceVoiceSettings;
+    winning: VoiceExampleBrief[];
+    rejected: VoiceExampleBrief[];
+  };
 };
 
 type VerifiedProof = { id: string; claim: string; url: string };
 
-export function voiceConstraints(brain: Brain): VoiceConstraints {
-  return {
-    maxWords: Math.min(DRAFT_LIMITS.maxWords, brain.voice.max_words),
-    maxSentences: Math.min(DRAFT_LIMITS.maxSentences, brain.voice.max_sentences),
+export function voiceConstraints(brain: Brain, overlay?: GateContext["voice"]): VoiceConstraints {
+  const base: VoiceConstraints = {
+    maxWords: Math.min(DRAFT_LIMITS.defaultMaxWords, DRAFT_LIMITS.maxWords, brain.voice.max_words),
+    maxSentences: Math.min(DRAFT_LIMITS.defaultMaxSentences, DRAFT_LIMITS.maxSentences, brain.voice.max_sentences),
     tone: [...brain.voice.tone],
     bannedPhrases: [...brain.voice.banned_phrases],
     neverPitch: [...new Set([...brain.proof.coming_soon, ...brain.voice.never_pitch])],
+  };
+  if (!overlay) return base;
+  const settings = overlay.settings;
+  const preset = presetLimits(settings.activePreset);
+  return {
+    ...base,
+    maxWords: Math.min(VOICE_CEILING.maxWords, brain.voice.max_words, settings.maxWords, preset.maxWords),
+    maxSentences: Math.min(VOICE_CEILING.maxSentences, brain.voice.max_sentences, settings.maxSentences, preset.maxSentences),
+    bannedPhrases: [...new Set([...base.bannedPhrases, ...settings.extraBannedPhrases])],
+    stylePreset: settings.activePreset,
+    ctaStyle: settings.ctaStyle,
+    lowercaseSubject: settings.lowercaseSubject,
+    noExclamationMarks: settings.noExclamationMarks,
+    customDirectives: [...settings.customDirectives],
+    winningExamples: overlay.winning.slice(0, 3),
+    rejectedExamples: overlay.rejected.slice(0, 2),
   };
 }
 
@@ -66,32 +89,10 @@ export function findSegment(account: Pick<Account, "segment">, brain: Brain) {
   return brain.icp.segments.find((s) => s.match.some((m) => segmentKey(m) === key));
 }
 
-/** Preferred proof ids for the shipped brain files. Other ids are ranked by word overlap. */
-const PREFERRED: Record<string, Record<string, string[]>> = {
-  web3_contracts: {
-    contract_deployment: ["languages", "web5_audit_live"],
-    launch_or_funding: ["web5_audit_live", "languages"],
-    security_hiring: ["swc", "web5_audit_live"],
-    default: ["web5_audit_live", "fixes_and_pdf"],
-  },
-  pre_launch: { default: ["web5_audit_live", "fixes_and_pdf"] },
-  ai_built_apps: { default: ["frontend", "services"] },
-  fintech_saas: { default: ["services", "security_engineer"] },
-};
-
-const PERSONA_PROOF: Record<string, string> = {
-  vp_engineering: "fixes_and_pdf",
-  contract_lead: "fixes_and_pdf",
-  security_lead: "services",
-};
-
 export function selectProof(account: Account, signal: Signal, persona: BriefPersona, brain: Brain): BriefProof | null {
   const candidates = verifiedProofs(brain);
   if (!candidates.length) return null;
   const segment = findSegment(account, brain);
-  const type = brain.signals.signals.find((r) => r.type === signal.signalType || r.aliases.includes(signal.signalType))?.type ?? signal.signalType;
-  const table = segment ? PREFERRED[segment.id] : undefined;
-  const preferred = table?.[type] ?? table?.default ?? [];
   const context = new Set(
     contentWords([segment?.offer ?? "", segment?.label ?? "", signal.description, ...persona.caresAbout].join(" ")).map(stem),
   );
@@ -100,22 +101,13 @@ export function selectProof(account: Account, signal: Signal, persona: BriefPers
   const ranked = candidates
     .map((proof, index) => {
       const overlap = contentWords(proof.claim).filter((w) => context.has(stem(w))).length;
-      const rank = preferred.indexOf(proof.id);
-      const preference = rank >= 0 ? 20 - rank * 5 : 0;
-      const onChain = segment?.id === "web3_contracts" || segment?.id === "pre_launch";
-      const personaBonus = PERSONA_PROOF[persona.id] === proof.id && (proof.id !== "fixes_and_pdf" || onChain) ? 3 : 0;
       const tooLong = countWords(proof.claim) > budget ? -100 : 0;
-      return { proof, index, score: preference + personaBonus + overlap + tooLong, rank, overlap };
+      return { proof, index, score: overlap + tooLong, overlap };
     })
     .sort((a, b) => b.score - a.score || a.index - b.index);
 
   const top = ranked[0];
-  const reason =
-    top.rank >= 0
-      ? `preferred for ${segment!.id} with ${type}`
-      : top.overlap > 0
-        ? `shares ${top.overlap} terms with the segment, signal and persona`
-        : "first verified claim in proof.md";
+  const reason = top.overlap > 0 ? `shares ${top.overlap} terms with the segment, signal and persona` : "first verified claim in proof.md";
   return { ...top.proof, reason };
 }
 
@@ -170,7 +162,7 @@ export function buildResearchBrief(
 
   const persona = selectPersona(person, brain);
   const proof = selectProof(account, signal, persona, brain);
-  if (!proof) return drop("no_verified_proof", "proof.md has no verified, non-TODO claim");
+  if (!proof) return drop("product_not_configured", "Configure your product in Onboarding or add a verified claim with an https URL in Brain -> proof.md");
 
   if (gate.duplicate) return drop("duplicate_opportunity", "a draft already exists for this person, signal and source URL");
 
@@ -190,7 +182,7 @@ export function buildResearchBrief(
         whyNow: signal.whyNow ?? buildWhyNow(signal),
       },
       proof,
-      voice: voiceConstraints(brain),
+      voice: voiceConstraints(brain, gate.voice),
       brainVersion: brain.version,
     },
   };

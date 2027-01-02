@@ -302,7 +302,7 @@ export async function processInboundLead(id: number, options: InboundOptions = {
     }
     const enrichment = found.enrichment && !suppressed ? withStoredFacts(repo, lead, found.enrichment, found.account, brain, deps.now()) : null;
     let routing = routeInboundLead(
-      { email: lead.email, domain: lead.domain, enrichmentStatus: found.status, enrichment, suppressionReason: suppressed, failureReason: found.failure, owners: deps.config.owners },
+      { email: lead.email, domain: lead.domain, enrichmentStatus: found.status, enrichment, suppressionReason: suppressed, failureReason: found.failure, owners: deps.config.owners, defaultOwner: repo.getWorkspace(lead.workspaceId)?.defaultOwner },
       brain,
     );
     if (routing.route !== "fallback_human" && found.account && (found.account.status === "disqualified" || found.account.qualificationStatus === "disqualified")) {

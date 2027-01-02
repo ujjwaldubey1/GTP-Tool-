@@ -5,7 +5,14 @@ export const BYOK_KEY_NAMES = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
   "RESEND_API_KEY",
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "OUTBOUND_FROM_EMAIL",
   "SLACK_INBOUND_WEBHOOK_URL",
+  "HUBSPOT_ACCESS_TOKEN",
+  "ATTIO_API_KEY",
 ] as const;
 
 export type ByokKeyName = (typeof BYOK_KEY_NAMES)[number];

@@ -3,8 +3,12 @@ import { getStore } from "../db";
 import { blockOutcome, type SendBlock } from "../db/outbound";
 import { UNSUBSCRIBE_LINE } from "../domain/constants";
 import { overlayWorkspaceSecrets } from "../security/crypto";
+import { latestCriticalDns } from "../deliverability/dns-health";
+import { selectNextSenderInbox } from "../deliverability/inboxes";
 import { DryRunSendProvider, getSendProvider, isLiveSendEnabled, readSendCap } from "./providers";
 import type { OutboundOptions, SendProvider, SendResult } from "./types";
+import { checkWorkspacePlanQuota } from "../billing/plans";
+import { getActiveWorkspaceId } from "../workspace/context";
 
 export type SendOptions = OutboundOptions & {
   provider?: SendProvider;
@@ -35,7 +39,21 @@ export async function sendApprovedDraft(draftId: number, options: SendOptions = 
   const precheck = repo.checkSend(draftId, maxPerDay);
   if (!precheck.ok) return block(precheck.code, precheck.detail);
 
+  const settings = repo.getWorkspaceSendSettings();
+  if (settings.bounceBreakerPaused) return block("bounce_breaker", "workspace bounce circuit breaker is paused until a human resumes it");
+
   const live = !options.dryRun && isLiveSendEnabled(env);
+  if (live) {
+    const planGate = checkWorkspacePlanQuota(getActiveWorkspaceId(), "send", { repo, actor });
+    if (!planGate.ok) return block(planGate.code === "plan_live_send_disabled" ? "plan_live_send_disabled" : "plan_quota_exceeded", planGate.reason);
+  }
+  const selected = selectNextSenderInbox(undefined, { repo, now: new Date(), minGapSeconds: settings.minGapSeconds });
+  if (!selected.ok) return block("inbox_unavailable", selected.detail);
+  const senderInboxId = selected.fallback ? null : selected.inbox.id;
+  if (live && !selected.fallback) {
+    const critical = latestCriticalDns(repo, selected.inbox.domain);
+    if (critical) return block("dns_critical", `DNS health is critical for ${selected.inbox.domain}`);
+  }
   let provider: SendProvider;
   try {
     if (!live) provider = new DryRunSendProvider();
@@ -52,14 +70,20 @@ export async function sendApprovedDraft(draftId: number, options: SendOptions = 
     repo.finishRun({ id: run.id, status, createdCount: created, duplicateCount: 0, rejectedCount: 0, suppressedCount: 0, ...(error ? { error: error.slice(0, 500) } : {}) }, { actor });
 
   try {
-    const claim = repo.claimSend({ draftId, providerName: provider.name, mode: provider.mode, maxPerDay }, ctx);
+    const claim = repo.claimSend({ draftId, providerName: provider.name, mode: provider.mode, maxPerDay, senderInboxId }, ctx);
     if (!claim.ok) {
       finish("completed", 0);
       return block(claim.code, claim.detail);
     }
     const { send } = claim;
     if (!send.finalBody.endsWith(`\n\n${UNSUBSCRIBE_LINE}`)) throw new Error("missing unsubscribe line");
-    const email = { to: send.recipientEmail, subject: send.subject, text: send.finalBody, idempotencyKey: `knox-gtm-draft-${draftId}` };
+    const email = {
+      to: send.recipientEmail,
+      subject: send.subject,
+      text: send.finalBody,
+      idempotencyKey: `gtm-agent-draft-${draftId}`,
+      ...(selected.fallback ? {} : { from: selected.inbox.email }),
+    };
 
     if (provider.mode === "dry_run") {
       await provider.send(email);

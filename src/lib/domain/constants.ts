@@ -22,14 +22,25 @@ export type QualificationStatus = (typeof QUALIFICATION_STATUSES)[number];
 export const DRAFT_STATUSES = ["pending_review", "approved", "rejected", "sent", "dropped"] as const;
 export type DraftStatus = (typeof DRAFT_STATUSES)[number];
 
-/** Hard ceilings for draft bodies. voice.md may lower them but never raise them. */
+/** Hard ceilings for draft bodies. voice.md and workspace settings may lower them but never raise them. */
 export const DRAFT_LIMITS = {
-  maxWords: 54,
-  maxSentences: 3,
+  maxWords: 75,
+  defaultMaxWords: 54,
+  maxSentences: 4,
+  defaultMaxSentences: 3,
   subjectMaxWords: 10,
   defaultMaxPerRun: 10,
   maxPerRunCeiling: 50,
 } as const;
+
+export const STYLE_PRESETS = ["direct_founder", "technical_peer", "consultative_exec", "short_punchy"] as const;
+export type StylePreset = (typeof STYLE_PRESETS)[number];
+
+export const CTA_STYLES = ["question_only", "sample_offer", "soft_interest"] as const;
+export type CtaStyle = (typeof CTA_STYLES)[number];
+
+export const VOICE_EXAMPLE_KINDS = ["winning", "rejected"] as const;
+export type VoiceExampleKind = (typeof VOICE_EXAMPLE_KINDS)[number];
 
 export const APPROVAL_DECISIONS = ["approved", "rejected"] as const;
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
@@ -50,6 +61,93 @@ export const SEND_LIMITS = {
   maxPerDayCeiling: 100,
 } as const;
 
+export const SEQUENCE_STATUSES = [
+  "active",
+  "paused",
+  "completed",
+  "canceled_on_reply",
+  "canceled_on_bounce",
+  "canceled_on_suppression",
+  "canceled_manual",
+] as const;
+export type SequenceStatus = (typeof SEQUENCE_STATUSES)[number];
+
+export const SEQUENCE_STEP_STATUSES = [
+  "scheduled",
+  "sent",
+  "dry_run_logged",
+  "failed",
+  "canceled_on_reply",
+  "canceled_on_bounce",
+  "canceled_on_suppression",
+  "canceled_manual",
+] as const;
+export type SequenceStepStatus = (typeof SEQUENCE_STEP_STATUSES)[number];
+
+export const SEQUENCE_CANCEL_REASONS = ["reply", "bounce", "suppression", "manual"] as const;
+export type SequenceCancelReason = (typeof SEQUENCE_CANCEL_REASONS)[number];
+
+export const SEQUENCE_LIMITS = {
+  minTouches: 1,
+  maxTouches: 3,
+  touch2DelayDays: 3,
+  touch3DelayDays: 7,
+  touch2MaxWords: 40,
+  touch3MaxWords: 35,
+  followUpMaxSentences: 2,
+} as const;
+
+export const SEND_WINDOW_DEFAULTS = {
+  autoSendEnabled: false,
+  timezone: "UTC",
+  sendWindowStartHour: 9,
+  sendWindowEndHour: 17,
+  weekdaysOnly: true,
+  minGapSeconds: 180,
+  maxSendsPerDay: 20,
+  bounceBreakerPaused: false,
+} as const;
+
+export const SENDER_INBOX_STATUSES = ["active", "warming", "paused_bounce", "paused_manual"] as const;
+export type SenderInboxStatus = (typeof SENDER_INBOX_STATUSES)[number];
+
+export const SENDER_PROVIDER_KINDS = ["resend", "smtp", "dry_run"] as const;
+export type SenderProviderKind = (typeof SENDER_PROVIDER_KINDS)[number];
+
+export const DNS_CHECK_STATUSES = ["pass", "warn", "critical"] as const;
+export type DnsCheckStatus = (typeof DNS_CHECK_STATUSES)[number];
+
+export const DOMAIN_HEALTH_STATUSES = ["healthy", "warning", "critical"] as const;
+export type DomainHealthStatus = (typeof DOMAIN_HEALTH_STATUSES)[number];
+
+export const DEFAULT_DKIM_SELECTORS = ["google", "resend", "selector1", "default"] as const;
+
+export const INBOX_WARMUP_DEFAULTS = {
+  baseDailyCap: 5,
+  rampStepPerDay: 3,
+  maxDailyCap: 20,
+} as const;
+
+export const BOUNCE_BREAKER = {
+  minSends: 10,
+  rate: 0.02,
+  earlyBounceCount: 2,
+} as const;
+
+export const CRM_SYNC_PROVIDERS = ["hubspot", "attio", "dry_run"] as const;
+export type CrmSyncProviderName = (typeof CRM_SYNC_PROVIDERS)[number];
+
+export const CRM_SYNC_ENTITY_TYPES = ["account", "person", "send", "reply"] as const;
+export type CrmSyncEntityType = (typeof CRM_SYNC_ENTITY_TYPES)[number];
+
+export const CRM_SYNC_STATUSES = ["synced", "error", "dry_run"] as const;
+export type CrmSyncStatus = (typeof CRM_SYNC_STATUSES)[number];
+
+export const CRM_SYNC_LIMITS = {
+  defaultMaxPerRun: 50,
+  maxPerRunCeiling: 200,
+} as const;
+
 /** Names that do not identify a human approver. */
 export const NON_HUMAN_APPROVERS = ["operator", "cli", "system", "agent", "auto", "unknown", "admin", "bot", "ai"] as const;
 
@@ -59,7 +157,7 @@ export type InboundStatus = (typeof INBOUND_STATUSES)[number];
 export const INBOUND_ENRICHMENT_STATUSES = ["pending", "success", "failed", "timeout", "skipped_personal_email", "skipped_suppressed", "dry_run"] as const;
 export type InboundEnrichmentStatus = (typeof INBOUND_ENRICHMENT_STATUSES)[number];
 
-export const INBOUND_ROUTES = ["web3_audit_priority", "security_review", "general_inbound", "fallback_human"] as const;
+export const INBOUND_ROUTES = ["icp_priority", "specialist_review", "general_inbound", "fallback_human"] as const;
 export type InboundRoute = (typeof INBOUND_ROUTES)[number];
 
 export const NOTIFICATION_STATUSES = ["dry_run", "sent", "failed"] as const;
@@ -137,6 +235,13 @@ export const SIGNAL_TYPES = [
   "category_incident",
   "leadership_post",
   "new_security_leader",
+  "hiring",
+  "new_leader",
+  "product_launch",
+  "funding_round",
+  "hiring_surge",
+  "stack_expansion",
+  "key_executive_hire",
 ] as const;
 export type SignalType = (typeof SIGNAL_TYPES)[number];
 
@@ -165,3 +270,12 @@ export const LIMITS = {
 } as const;
 
 export const NO_LINK_NO_SIGNAL = "no link, no signal";
+
+export const PLAN_TIERS = ["free", "byok_pro", "managed_growth"] as const;
+export type PlanTier = (typeof PLAN_TIERS)[number];
+
+export const PLAN_STATUSES = ["active", "past_due", "canceled"] as const;
+export type PlanStatus = (typeof PLAN_STATUSES)[number];
+
+export const WORKSPACE_ROLES = ["owner", "member"] as const;
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];

@@ -4,6 +4,7 @@ export type GateReason =
   | "contact_not_eligible"
   | "no_link_no_signal"
   | "no_verified_proof"
+  | "product_not_configured"
   | "duplicate_opportunity";
 
 export type BriefPersona = {
@@ -31,12 +32,25 @@ export type BriefProof = {
   reason: string;
 };
 
+export type VoiceExampleBrief = {
+  subject: string;
+  body: string;
+  reason: string;
+};
+
 export type VoiceConstraints = {
   maxWords: number;
   maxSentences: number;
   tone: string[];
   bannedPhrases: string[];
   neverPitch: string[];
+  stylePreset?: import("../domain/constants").StylePreset;
+  ctaStyle?: import("../domain/constants").CtaStyle;
+  lowercaseSubject?: boolean;
+  noExclamationMarks?: boolean;
+  customDirectives?: string[];
+  winningExamples?: VoiceExampleBrief[];
+  rejectedExamples?: VoiceExampleBrief[];
 };
 
 export type ResearchBrief = {
@@ -75,7 +89,9 @@ export type CheckId =
   | "unverified_proof"
   | "ungrounded_claim"
   | "unknown_url"
-  | "missing_ask";
+  | "missing_ask"
+  | "exclamation_mark_disallowed"
+  | "subject_not_lowercase";
 
 export type ValidatorCheck = { id: CheckId; label: string; passed: boolean; detail: string };
 

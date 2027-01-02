@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { DownloadIcon, ReplyIcon } from "lucide-react";
-import { exportCrmAction, logReplyAction } from "@/app/actions";
+import { exportCrmAction, logReplyAction, saveSendVoiceExampleAction } from "@/app/actions";
 import { pill, SendModeBadge, StatusLine, TONE, toMessage, type Message } from "@/components/approval-queue";
 import { BounceHealthCard } from "@/components/contacts-panel";
 import { EmptyState, Panel } from "@/components/outcome-badge";
@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { REPLY_OUTCOMES, type ReplyOutcome } from "@/lib/domain/constants";
 import type { BounceHealth } from "@/lib/enrichment/bounce-health";
+import { CrmSyncPanel } from "@/components/crm-sync-panel";
+import type { CrmSyncView } from "@/lib/crm/view";
 import type { OutboundView, SentRow } from "@/lib/outbound/view";
 import { cn } from "@/lib/utils";
 
@@ -86,6 +88,25 @@ function SentCard({ row, onDone }: { row: SentRow; onDone: (m: Message) => void 
         </ul>
       )}
 
+      {replies[0] && (replies[0].outcome === "positive_meeting" || replies[0].outcome === "interested" || replies[0].outcome === "not_interested") && (
+        <div className="flex flex-wrap gap-2">
+          {(replies[0].outcome === "positive_meeting" || replies[0].outcome === "interested") && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+              const r = await saveSendVoiceExampleAction(send.id, "winning", replies[0].notes ?? replies[0].outcome);
+              if (r.ok) onDone({ ok: true, text: r.message });
+              else setError(r.error);
+            }}>Save as Winning Example</Button>
+          )}
+          {replies[0].outcome === "not_interested" && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+              const r = await saveSendVoiceExampleAction(send.id, "rejected", replies[0].notes ?? "not interested");
+              if (r.ok) onDone({ ok: true, text: r.message });
+              else setError(r.error);
+            }}>Save as Rejected Example</Button>
+          )}
+        </div>
+      )}
+
       {send.status !== "failed" && (open ? (
         <form onSubmit={submit} className="grid gap-2 rounded-md border p-3">
           <Label htmlFor={`outcome-${send.id}`} className="text-xs">Outcome</Label>
@@ -113,7 +134,7 @@ function SentCard({ row, onDone }: { row: SentRow; onDone: (m: Message) => void 
   );
 }
 
-export function SentPanel({ view, bounce }: { view: OutboundView; bounce: BounceHealth }) {
+export function SentPanel({ view, bounce, crm }: { view: OutboundView; bounce: BounceHealth; crm: CrmSyncView }) {
   const [message, setMessage] = useState<Message>(null);
   const [exporting, setExporting] = useState(false);
   const replies = view.sent.flatMap((s) => s.replies);
@@ -174,6 +195,7 @@ export function SentPanel({ view, bounce }: { view: OutboundView; bounce: Bounce
         </p>
         <StatusLine message={message} />
       </Panel>
+      <CrmSyncPanel view={crm} />
       {view.sent.length === 0 ? (
         <div className="rounded-lg border bg-card"><EmptyState title="Nothing sent yet" hint="Approve a draft and send it from the Approval Queue." /></div>
       ) : (

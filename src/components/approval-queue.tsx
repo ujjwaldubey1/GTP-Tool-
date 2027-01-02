@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { CheckIcon, ExternalLinkIcon, SendIcon, XIcon } from "lucide-react";
-import { approveDraftAction, rejectDraftAction, sendDraftAction, validateDraftEditAction, type OutboundActionResult } from "@/app/actions";
+import { approveAndAutoSendAction, approveDraftAction, previewFollowUpsAction, rejectDraftAction, saveDraftVoiceExampleAction, sendDraftAction, validateDraftEditAction, type OutboundActionResult } from "@/app/actions";
+import type { FollowUpDraft } from "@/lib/outbound/follow-up";
 import { EmptyState, Panel } from "@/components/outcome-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +57,8 @@ function ReviewCard({ draft, approver, onDone }: { draft: DraftRow; approver: st
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [withFollowUps, setWithFollowUps] = useState(false);
+  const [followUps, setFollowUps] = useState<FollowUpDraft[]>([]);
 
   const key = `${subject}\0${body}`;
   const stale = checked.key !== key;
@@ -95,7 +98,24 @@ function ReviewCard({ draft, approver, onDone }: { draft: DraftRow; approver: st
     }
   }
   const approve = () => act(() => approveDraftAction(draft.id, { approverName: approver, subject, body }));
+  const approveAndQueue = () =>
+    act(() => approveAndAutoSendAction(draft.id, { approverName: approver, subject, body, followUps: withFollowUps ? followUps : [] }));
+  async function toggleFollowUps(on: boolean) {
+    setWithFollowUps(on);
+    if (!on) {
+      setFollowUps([]);
+      return;
+    }
+    const preview = await previewFollowUpsAction(draft.id);
+    if (preview.ok) setFollowUps(preview.followUps);
+    else setError(preview.error);
+  }
   const reject = () => act(() => rejectDraftAction(draft.id, { approverName: approver, reason }));
+  const saveExample = (kind: "winning" | "rejected") =>
+    act(async () => {
+      const r = await saveDraftVoiceExampleAction(draft.id, kind, kind === "rejected" ? reason || "rejected from approval queue" : "approved or edited draft", subject, body);
+      return r.ok ? { ok: true, message: r.message } : { ok: false, error: r.error };
+    });
 
   return (
     <article
@@ -149,10 +169,27 @@ function ReviewCard({ draft, approver, onDone }: { draft: DraftRow; approver: st
         </ul>
       )}
 
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={withFollowUps} onChange={(e) => void toggleFollowUps(e.target.checked)} />
+        Add 2 Follow-Up Touches (Day +3, Day +7)
+      </label>
+      {withFollowUps && followUps.length > 0 && (
+        <div className="grid gap-2 rounded-md border bg-background/40 p-3">
+          {followUps.map((followUp, index) => (
+            <div key={index} className="grid gap-1.5">
+              <p className="text-[11px] text-muted-foreground">Touch {index + 2} · Day +{followUp.delayDays}</p>
+              <Input value={followUp.subject} onChange={(e) => setFollowUps((rows) => rows.map((row, i) => (i === index ? { ...row, subject: e.target.value } : row)))} />
+              <Textarea value={followUp.body} rows={3} className="text-[13px]" onChange={(e) => setFollowUps((rows) => rows.map((row, i) => (i === index ? { ...row, body: e.target.value } : row)))} />
+            </div>
+          ))}
+        </div>
+      )}
+
       {rejecting ? (
         <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); reject(); }}>
           <Input autoFocus aria-label="Rejection reason" placeholder="Why reject this draft?" value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setRejecting(false)} className="min-w-48 flex-1" />
           <Button type="submit" size="sm" variant="destructive" disabled={busy || !named || !reason.trim()}>Confirm reject</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || !reason.trim()} onClick={() => saveExample("rejected")}>Save as Rejected Example</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setRejecting(false)}>Cancel</Button>
         </form>
       ) : (
@@ -161,10 +198,15 @@ function ReviewCard({ draft, approver, onDone }: { draft: DraftRow; approver: st
             <CheckIcon />
             {edited ? "Approve edit" : "Approve"}
           </Button>
+          <Button size="sm" variant="outline" disabled={busy || !valid || !named || draft.blocked || (withFollowUps && followUps.length !== 2)} onClick={approveAndQueue}>
+            Approve & Auto-Send
+          </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(true)}>
             <XIcon />
             Reject
           </Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => saveExample("winning")}>Save as Winning Example</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setRejecting(true); }}>Save as Rejected Example</Button>
           {edited && <Button size="sm" variant="ghost" onClick={() => { setSubject(draft.subject ?? ""); setBody(draft.body ?? ""); }}>Reset</Button>}
         </div>
       )}
@@ -215,6 +257,26 @@ export function ApprovalQueue({ view }: { view: OutboundView }) {
         </div>
       )}
 
+      <Panel title={`Rejected (${view.rejected.length})`}>
+        {view.rejected.length === 0 ? (
+          <EmptyState title="No rejected drafts" hint="Rejected drafts appear here so you can save them as examples." />
+        ) : (
+          <ul className="divide-y">
+            {view.rejected.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                <div>
+                  <p className="font-medium">{d.approval.editedSubject ?? d.subject}</p>
+                  <p className="text-muted-foreground">{d.contact} · {d.approval.reason}</p>
+                </div>
+                <Button size="sm" variant="outline" onClick={async () => setMessage(await saveDraftVoiceExampleAction(d.id, "rejected", d.approval.reason ?? "rejected").then((r) => (r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error })))}>
+                  Save as Rejected Example
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
       <Panel title={`Approved, ready to send (${view.approved.length})`}>
         {view.approved.length === 0 ? (
           <EmptyState title="Nothing waiting" hint="Approved drafts wait here until you send them." />
@@ -229,7 +291,12 @@ export function ApprovalQueue({ view }: { view: OutboundView }) {
                       {d.contact} · {d.company} · approved by {d.approval.approverName} at <span className="font-mono">{d.approval.decidedAt.slice(0, 16).replace("T", " ")}Z</span>
                     </p>
                   </div>
-                  {d.send ? (
+                  <Button size="sm" variant="ghost" onClick={async () => setMessage(await saveDraftVoiceExampleAction(d.id, "winning", "approved draft").then((r) => (r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error })))}>
+                    Save as Winning Example
+                  </Button>
+                  {view.sequencedDraftIds.includes(d.id) ? (
+                    <span className={cn(pill, TONE.sky)}>In sequence</span>
+                  ) : d.send ? (
                     <span className={cn(pill, TONE.red)} title={d.send.errorMessage ?? ""}>Send failed</span>
                   ) : (
                     <Button size="sm" variant={view.liveSend ? "destructive" : "outline"} disabled={sending !== null} onClick={() => send(d.id)}>

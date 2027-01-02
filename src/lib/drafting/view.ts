@@ -1,17 +1,22 @@
 import { loadBrain } from "../brain/loader";
 import type { Draft, Repository } from "../db";
 import { DRAFT_LIMITS } from "../domain/constants";
+import { getActiveWorkspaceId } from "../workspace/context";
 import { listEligibleTargets } from "./engine";
 import { loadDraftConfig } from "./providers";
+import type { WorkspaceVoiceSettings } from "./styles";
+import { getWorkspaceVoiceSettings, listVoiceExamples, type VoiceExample } from "./voice-learning";
 
 export type DraftRow = Draft & { company: string; domain: string; contact: string | null; email: string | null; blocked: boolean };
-export type DraftTargetRow = { personId: number; contact: string; title: string | null; company: string; domain: string; signalDate: string };
+export type DraftTargetRow = { accountId: number; personId: number; contact: string; title: string | null; company: string; domain: string; signalDate: string };
 export type DraftsView = {
   drafts: DraftRow[];
   targets: DraftTargetRow[];
   provider: { name: string; model: string; live: boolean; error: string | null };
   cap: number;
   capRemaining: number;
+  voice: WorkspaceVoiceSettings;
+  examples: VoiceExample[];
 };
 
 export function loadDraftsView(repo: Repository, demo: boolean): DraftsView {
@@ -29,6 +34,7 @@ export function loadDraftsView(repo: Repository, demo: boolean): DraftsView {
   try {
     const brain = loadBrain();
     targets = listEligibleTargets(repo, brain).map(({ account, person, brief }) => ({
+      accountId: account.id,
       personId: person.id,
       contact: person.name,
       title: person.title,
@@ -51,5 +57,14 @@ export function loadDraftsView(repo: Repository, demo: boolean): DraftsView {
 
   const last = repo.latestRun("drafting");
   const used = last ? drafts.filter((d) => d.runId === last.id && d.researchBrief).length : 0;
-  return { drafts, targets, provider, cap, capRemaining: Math.max(0, cap - used) };
+  const workspaceId = getActiveWorkspaceId();
+  return {
+    drafts,
+    targets,
+    provider,
+    cap,
+    capRemaining: Math.max(0, cap - used),
+    voice: getWorkspaceVoiceSettings(workspaceId, { repo }),
+    examples: listVoiceExamples(workspaceId, { repo }),
+  };
 }

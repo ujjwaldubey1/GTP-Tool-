@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { createWorkspaceAction, prefillWorkspaceAction } from "@/app/actions";
+import { completeOnboardingAction, createWorkspaceAction, prefillWorkspaceAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,17 +16,25 @@ function slugify(value: string): string {
     .slice(0, 64);
 }
 
-export function OnboardingForm() {
+export function OnboardingForm({
+  mode = "complete",
+  defaults,
+}: {
+  mode?: "complete" | "create";
+  defaults?: { name: string; slug: string; productName: string; productUrl: string; tagline: string };
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prefillNote, setPrefillNote] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [productName, setProductName] = useState("");
-  const [productUrl, setProductUrl] = useState("");
-  const [tagline, setTagline] = useState("");
+  const [name, setName] = useState(defaults?.name ?? "");
+  const [slug, setSlug] = useState(mode === "create" ? "" : (defaults?.slug ?? ""));
+  const [productName, setProductName] = useState(defaults?.productName ?? "");
+  const [productUrl, setProductUrl] = useState(defaults?.productUrl ?? "");
+  const [tagline, setTagline] = useState(defaults?.tagline ?? "");
   const [icp, setIcp] = useState("");
+  const [signals, setSignals] = useState("");
+  const [personas, setPersonas] = useState("");
   const [alternatives, setAlternatives] = useState("");
   const [proofClaim, setProofClaim] = useState("");
   const [proofUrl, setProofUrl] = useState("");
@@ -50,18 +58,21 @@ export function OnboardingForm() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await createWorkspaceAction({
-      slug: slug || slugify(name),
-      name,
+    const payload = {
+      slug: slug || slugify(name || productName),
+      name: name || productName,
       productName,
       productUrl,
       tagline,
       icpSegments: icp,
       alternatives,
+      buyingSignals: signals,
+      personas,
       proofs: proofClaim || proofUrl ? [{ claim: proofClaim, url: proofUrl }] : [],
       doNotPitch,
       suppressionDomains: suppress,
-    });
+    };
+    const result = mode === "create" ? await createWorkspaceAction(payload) : await completeOnboardingAction(payload);
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -74,14 +85,14 @@ export function OnboardingForm() {
   return (
     <form onSubmit={submit} className="mx-auto grid w-full max-w-xl gap-4">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Product onboarding</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Product setup</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Create a workspace for any B2B product. Brain files record competitive alternatives and only verified live proof.
+          Define the product once. GTM Agent writes all six brain files from these answers. Drafts stay dropped until a verified proof claim is saved.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Workspace name" value={name} onChange={(v) => { setName(v); if (!slug) setSlug(slugify(v)); }} required />
-        <Field label="Slug" value={slug} onChange={setSlug} required />
+        <Field label="Workspace name" value={name} onChange={(v) => { setName(v); if (mode === "create" && !slug) setSlug(slugify(v)); }} required />
+        {mode === "create" && <Field label="Slug" value={slug} onChange={setSlug} required />}
         <Field label="Product name" value={productName} onChange={setProductName} required />
         <Field label="Website URL" value={productUrl} onChange={setProductUrl} required placeholder="https://" />
       </div>
@@ -91,12 +102,14 @@ export function OnboardingForm() {
         </Button>
         {prefillNote && <p className="text-xs text-muted-foreground">{prefillNote}</p>}
       </div>
-      <Area label="Tagline / one-line value prop" value={tagline} onChange={setTagline} required />
+      <Area label="Core value prop" value={tagline} onChange={setTagline} required />
       <Area label="Target ICP segments" value={icp} onChange={setIcp} placeholder="One per line or comma-separated" />
+      <Area label="Buying signals to watch" value={signals} onChange={setSignals} placeholder="Product launch, funding round, key hire" />
+      <Area label="Buyer personas" value={personas} onChange={setPersonas} placeholder="Founder / CEO, CTO, Head of Operations" />
       <Area label="Competitive alternatives" value={alternatives} onChange={setAlternatives} placeholder="What the buyer would otherwise choose" />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Verified proof claim (optional)" value={proofClaim} onChange={setProofClaim} />
-        <Field label="Proof URL (https)" value={proofUrl} onChange={setProofUrl} placeholder="https://" />
+        <Field label="Verified proof claim" value={proofClaim} onChange={setProofClaim} required />
+        <Field label="Proof URL (https)" value={proofUrl} onChange={setProofUrl} required placeholder="https://" />
       </div>
       <Area label="Do-not-pitch / coming-soon terms" value={doNotPitch} onChange={setDoNotPitch} />
       <Area label="Initial suppression domains" value={suppress} onChange={setSuppress} placeholder="competitors and customers" />
@@ -107,7 +120,7 @@ export function OnboardingForm() {
       )}
       <div className="flex gap-2">
         <Button type="submit" disabled={busy}>
-          {busy ? "Creating…" : "Create workspace"}
+          {busy ? "Saving…" : mode === "create" ? "Create workspace" : "Save product setup"}
         </Button>
         <Button type="button" variant="ghost" onClick={() => router.push("/")}>
           Cancel

@@ -1,4 +1,6 @@
 import { captureInbound, inboundRequestSchema, processInboundLead, recoverStaleInbound, type InboundOptions } from "./service";
+import { getStore } from "../db";
+import { isWorkspaceSlug, runWithWorkspace } from "../workspace/context";
 
 const MAX_BODY_BYTES = 2_000;
 
@@ -22,6 +24,10 @@ export async function handleInboundRequest(request: Request, schedule: (task: ()
   const parsed = inboundRequestSchema.safeParse(body);
   if (!parsed.success) return reply(400, { ok: false, error: "Enter a valid work email." });
 
+  const slug = new URL(request.url).searchParams.get("workspace")?.trim() ?? "";
+  const workspaceId = isWorkspaceSlug(slug) && getStore().repo.getWorkspace(slug) ? slug : null;
+
+  const run = async () => {
   try {
     const { lead, duplicate } = captureInbound(parsed.data.email, options);
     if (!duplicate) {
@@ -40,4 +46,6 @@ export async function handleInboundRequest(request: Request, schedule: (task: ()
     console.error("inbound capture failed", error instanceof Error ? error.name : "Error");
     return reply(500, { ok: false, error: "We could not save your request. Please try again." });
   }
+  };
+  return workspaceId ? runWithWorkspace(workspaceId, run) : run();
 }

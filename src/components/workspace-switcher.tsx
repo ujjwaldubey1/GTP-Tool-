@@ -13,7 +13,7 @@ export function WorkspaceSwitcher({ workspaces, activeId }: { workspaces: Worksp
 
   async function onChange(id: string) {
     if (id === "__new") {
-      router.push("/onboarding");
+      router.push("/onboarding?new=1");
       return;
     }
     if (id === activeId || busy) return;
@@ -46,7 +46,7 @@ export function WorkspaceSwitcher({ workspaces, activeId }: { workspaces: Worksp
         ))}
         <option value="__new">+ New Workspace</option>
       </select>
-      <Button variant="ghost" size="sm" className="hidden h-7 px-2 text-xs sm:inline-flex" onClick={() => router.push("/onboarding")}>
+      <Button variant="ghost" size="sm" className="hidden h-7 px-2 text-xs sm:inline-flex" onClick={() => router.push("/onboarding?new=1")}>
         New
       </Button>
     </div>

@@ -9,11 +9,16 @@ import { BrainEditor } from "@/components/brain-editor";
 import { DraftsPanel } from "@/components/drafts-panel";
 import { ApprovalQueue, pill, TONE } from "@/components/approval-queue";
 import { SentPanel } from "@/components/sent-panel";
+import { SequencesPanel } from "@/components/sequences-panel";
+import type { SequencesView } from "@/lib/outbound/sequences-view";
+import { DeliverabilityPanel } from "@/components/deliverability-panel";
+import type { DeliverabilityView } from "@/lib/deliverability/view";
 import { InboundPanel } from "@/components/inbound-panel";
 import type { InboundView } from "@/lib/inbound/view";
 import { OpsPanel } from "@/components/ops-panel";
 import { SettingsPanel } from "@/components/settings-panel";
 import type { SettingsView } from "@/lib/costs/view";
+import type { CrmSyncView } from "@/lib/crm/view";
 import type { ProductionView } from "@/lib/production/view";
 import type { OutboundView } from "@/lib/outbound/view";
 import type { DraftsView } from "@/lib/drafting/view";
@@ -26,6 +31,7 @@ import { EmptyState, OutcomeBadge, Panel } from "@/components/outcome-badge";
 import { SuppressionPanel } from "@/components/suppression-panel";
 import { Timeline } from "@/components/timeline";
 import { WorkspaceSwitcher } from "@/components/workspace-switcher";
+import { UserMenu } from "@/components/user-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +51,8 @@ import { cn } from "@/lib/utils";
 
 type Props = {
   workspace: { name: string; productName: string };
+  onboardingCompleted: boolean;
+  discoverPlaceholder: string;
   workspaces: { id: string; name: string; productName: string }[];
   activeWorkspaceId: string;
   demo: boolean;
@@ -68,9 +76,13 @@ type Props = {
   minScore: number | null;
   drafts: DraftsView;
   outbound: OutboundView;
+  sequences: SequencesView;
+  deliverability: DeliverabilityView;
   inbound: InboundView;
   production: ProductionView;
   settings: SettingsView;
+  crm: CrmSyncView;
+  user: { id: number; email: string; name: string } | null;
   initialTab?: string;
 };
 
@@ -80,13 +92,15 @@ const TABS = [
   { id: "drafts", label: "Drafts" },
   { id: "approval", label: "Approval Queue" },
   { id: "sent", label: "Sent & Replies" },
+  { id: "sequences", label: "Sequences & Queue" },
+  { id: "deliverability", label: "Deliverability" },
   { id: "inbound", label: "Inbound" },
   { id: "ops", label: "Weekly & Ops" },
   { id: "settings", label: "Settings & Costs" },
   { id: "brain", label: "Brain" },
 ] as const;
 
-export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, inbound, production, settings, initialTab }: Props) {
+export function Dashboard({ workspace, onboardingCompleted, discoverPlaceholder, workspaces, activeWorkspaceId, demo, dbPath, operator, stats, accounts, provider, contacts, bounce, enrichment, suppression, events, brain, minScore, drafts, outbound, sequences, deliverability, inbound, production, settings, crm, user, initialTab }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(TABS.find((t) => t.id === initialTab)?.id ?? "workspace");
   const [reasonsId, setReasonsId] = useState<number | null>(null);
   const [enriching, setEnriching] = useState(false);
@@ -183,17 +197,30 @@ export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPa
               ))}
             </nav>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)} aria-label="Search accounts" className="text-muted-foreground">
-            <SearchIcon />
-            <span className="hidden sm:inline">Search accounts</span>
-            <kbd className="hidden rounded border px-1 font-mono text-[10px] sm:inline">Ctrl K</kbd>
-          </Button>
+          <div className="flex items-center gap-2">
+            {user && <UserMenu name={user.name} email={user.email} />}
+            <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)} aria-label="Search accounts" className="text-muted-foreground">
+              <SearchIcon />
+              <span className="hidden sm:inline">Search accounts</span>
+              <kbd className="hidden rounded border px-1 font-mono text-[10px] sm:inline">Ctrl K</kbd>
+            </Button>
+          </div>
         </div>
       </header>
 
       {demo && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-center text-xs text-red-200">
           Demo dataset ({dbPath}). All records are fictional and stored separately from the main database.
+        </div>
+      )}
+
+      {!onboardingCompleted && (
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-center text-xs text-amber-100">
+          Product setup is incomplete.{" "}
+          <a href="/onboarding" className="underline underline-offset-2">
+            Configure your product
+          </a>{" "}
+          so Discover, Qualification, Drafts and Inbound follow your ICP and proof. Drafts stay dropped with <span className="font-mono">product_not_configured</span> until Brain proof has a verified claim.
         </div>
       )}
 
@@ -205,7 +232,9 @@ export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPa
         <div hidden={tab !== "approval"}>
           <ApprovalQueue view={outbound} />
         </div>
-        {tab === "sent" && <SentPanel view={outbound} bounce={bounce} />}
+        {tab === "sent" && <SentPanel view={outbound} bounce={bounce} crm={crm} />}
+        {tab === "sequences" && <SequencesPanel view={sequences} />}
+        {tab === "deliverability" && <DeliverabilityPanel view={deliverability} />}
         {tab === "inbound" && <InboundPanel view={inbound} />}
         {tab === "ops" && <OpsPanel view={production} />}
         {tab === "settings" && <SettingsPanel view={settings} />}
@@ -348,7 +377,7 @@ export function Dashboard({ workspace, workspaces, activeWorkspaceId, demo, dbPa
               )}
             </Panel>
             <ContactsPanel contacts={contacts} />
-            <DiscoverPanel provider={provider} onOpenAccount={openAccount} />
+            <DiscoverPanel provider={provider} onOpenAccount={openAccount} placeholder={discoverPlaceholder} />
             <Timeline initial={events} counts={stats.eventsByOutcome} />
           </div>
           <div className="grid min-w-0 gap-4">

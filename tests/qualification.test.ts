@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { diffLines } from "../src/lib/brain/diff";
 import { brainDir, loadBrain, saveBrainFile, syncSuppressionFromBrain } from "../src/lib/brain/loader";
+
 import { BRAIN_FILES, isProofUrl, parseBrainFile } from "../src/lib/brain/schemas";
 import type { Repository, Store } from "../src/lib/db";
 import { enrichAccountContacts } from "../src/lib/enrichment/waterfall";
@@ -13,7 +14,7 @@ import { loadEnrichmentConfig } from "../src/lib/providers/enrichment";
 import { MockPeopleProvider } from "../src/lib/providers/exa-people";
 import { qualifyAccounts } from "../src/lib/qualification/engine";
 import { seedQualificationFixtures } from "../src/lib/qualification/fixtures";
-import { ctx, exampleAccount, memoryStore } from "./helpers";
+import { copyTestBrain, ctx, exampleAccount, memoryStore } from "./helpers";
 
 let store: Store;
 let repo: Repository;
@@ -24,7 +25,7 @@ beforeEach(() => {
   store = memoryStore();
   repo = store.repo;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gtm-brain-"));
-  for (const f of BRAIN_FILES) fs.copyFileSync(path.join(brainDir(), f), path.join(dir, f));
+  copyTestBrain(dir);
 });
 afterEach(() => {
   store.close();
@@ -117,9 +118,9 @@ describe("example 3: enrichment gate", () => {
 describe("example 4: safe brain saves", () => {
   it("rejects invalid frontmatter and path traversal", () => {
     const original = read("icp.md");
-    const missingScore = original.replace(/^min_score:.*\n/m, "");
+    const missingScore = original.replace(/^min_score:.*\r?\n/m, "");
     const badScore = original.replace(/^min_score:.*/m, "min_score: 500");
-    const noDisqualifiers = original.replace(/disqualifiers:[\s\S]*?\n---/, "---");
+    const noDisqualifiers = original.replace(/disqualifiers:[\s\S]*?\r?\n---/, "---");
     for (const bad of [missingScore, badScore, noDisqualifiers, "no frontmatter"]) {
       expect(saveBrainFile("icp.md", bad, opts()).ok).toBe(false);
     }
@@ -141,7 +142,7 @@ describe("example 4: safe brain saves", () => {
 
 describe("example 5: proof and voice", () => {
   it("loads verified proof and banned phrases", () => {
-    const brain = loadBrain();
+    const brain = loadBrain({ dir });
     const verified = brain.proof.proof.filter((p) => p.status === "verified");
     expect(verified.length).toBeGreaterThan(0);
     for (const p of verified) {
@@ -150,12 +151,15 @@ describe("example 5: proof and voice", () => {
     }
     expect(brain.proof.proof.some((p) => p.status === "todo" && p.claim.includes("TODO (verify with founder before outbound)"))).toBe(true);
     expect(brain.voice.banned_phrases).toEqual(expect.arrayContaining(["hope you're well", "supercharge", "seamless", "game-changer", "synergy"]));
+    const starter = loadBrain({ dir: path.join(process.cwd(), "gtm-brain") });
+    expect(starter.proof.proof.filter((p) => p.status === "verified")).toHaveLength(0);
+    expect(starter.proof.proof.some((p) => p.status === "todo" && p.claim.includes("TODO (configure your product in Onboarding"))).toBe(true);
   });
 
   it("rejects unverified proof URLs and coming-soon claims", () => {
     const proof = read("proof.md");
-    expect(parseBrainFile("proof.md", proof.replace("url: https://www.knoxlabs.io/about", "url: http://www.knoxlabs.io/about")).ok).toBe(false);
-    expect(parseBrainFile("proof.md", proof.replace("claim: Knox Labs is", "claim: Site Guard is live and Knox Labs is")).ok).toBe(false);
+    expect(parseBrainFile("proof.md", proof.replace("url: https://example-mail.example/about", "url: http://example-mail.example/about")).ok).toBe(false);
+    expect(parseBrainFile("proof.md", proof.replace("claim: Example Mail is a fictional", "claim: Site Guard is live and Example Mail is a fictional")).ok).toBe(false);
   });
 });
 

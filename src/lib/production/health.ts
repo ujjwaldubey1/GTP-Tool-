@@ -1,9 +1,11 @@
 import { inspectBrain } from "../brain/loader";
 import { getStore, type Repository } from "../db";
+import { getDbDialect, type DbDialect } from "../db/dialect";
 import { isLiveSendEnabled } from "../outbound/providers";
 import { isEncryptionConfigured, listWorkspaceSecretStatuses, overlayWorkspaceSecrets, providerSource } from "../security/crypto";
 import { BYOK_KEY_NAMES } from "../security/keys";
 import { getActiveWorkspaceId } from "../workspace/context";
+import { isAuthEnabled } from "../auth/config";
 
 export type ProviderActiveSource = "byok" | "env" | "dry-run";
 
@@ -11,6 +13,10 @@ export type HealthReport = {
   status: "ok" | "degraded";
   checkedAt: string;
   db: { reachable: boolean };
+  dbDialect: DbDialect;
+  hubspot: boolean;
+  attio: boolean;
+  authEnabled: boolean;
   brain: { valid: boolean; validFiles: number; totalFiles: number; invalidFiles: string[] };
   liveSend: boolean;
   encryptionConfigured: boolean;
@@ -64,6 +70,10 @@ export function checkHealth(options: { repo?: Repository; brainDir?: string; env
     status: reachable && valid ? "ok" : "degraded",
     checkedAt: new Date().toISOString(),
     db: { reachable },
+    dbDialect: getDbDialect(baseEnv),
+    hubspot: has("HUBSPOT_ACCESS_TOKEN"),
+    attio: has("ATTIO_API_KEY"),
+    authEnabled: isAuthEnabled(baseEnv),
     brain: { valid, validFiles: files.length - invalidFiles.length, totalFiles: 6, invalidFiles },
     liveSend: isLiveSendEnabled(env),
     encryptionConfigured: isEncryptionConfigured(baseEnv),

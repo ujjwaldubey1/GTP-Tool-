@@ -2,31 +2,30 @@
 require_source_url: true
 require_signal_date: true
 signals:
-  - type: contract_deployment
-    rank: 1
-    weight: 20
-    criteria: New contract deployment on a block explorer or a new public contract repo
   - type: launch_or_funding
-    rank: 2
+    rank: 1
     weight: 18
-    criteria: Dated mainnet, listing, product launch or funding announcement
-    aliases: [launch, funding]
-  - type: security_hiring
-    rank: 3
+    criteria: Dated product launch or funding round
+    aliases: [launch, funding, product_launch, funding_round]
+  - type: hiring
+    rank: 2
     weight: 16
-    criteria: Open smart contract or security engineering role
-  - type: new_security_leader
-    rank: 4
+    criteria: Hiring surge for the target roles in this workspace
+    aliases: [hiring_surge]
+  - type: new_leader
+    rank: 3
     weight: 14
-    criteria: Announced new CTO, CISO or Head of Security
+    criteria: Announced key executive hire in the buying function
+    aliases: [key_executive_hire]
   - type: leadership_post
-    rank: 5
+    rank: 4
     weight: 12
-    criteria: Public post by a founder or engineering lead about shipping or security
+    criteria: Public tech-stack, expansion or shipping news from a founder or functional lead
+    aliases: [stack_expansion]
   - type: category_incident
-    rank: 6
+    rank: 5
     weight: 8
-    criteria: Publicly reported incident affecting the same category
+    criteria: Publicly reported incident in the same category
 freshness:
   - { max_age_days: 14, timing: 25 }
   - { max_age_days: 30, timing: 15 }
@@ -42,14 +41,16 @@ source:
   company_domain: 15
   other: 5
   groups:
-    - { name: code_host, score: 13, hosts: [github.com, gitlab.com, etherscan.io, basescan.org, arbiscan.io, solscan.io, aptoscan.com, suiscan.xyz] }
-    - { name: news, score: 11, hosts: [coindesk.com, theblock.co, decrypt.co, blockworks.co, cointelegraph.com, techcrunch.com, reuters.com, bloomberg.com, fortune.com, axios.com] }
-    - { name: social, score: 7, hosts: [x.com, twitter.com, linkedin.com, medium.com, mirror.xyz, substack.com, reddit.com] }
+    - { name: code_host, score: 13, hosts: [github.com, gitlab.com] }
+    - { name: news, score: 11, hosts: [techcrunch.com, reuters.com, bloomberg.com, fortune.com, axios.com] }
+    - { name: social, score: 7, hosts: [x.com, twitter.com, linkedin.com, medium.com, substack.com] }
 ---
 
 # Buying signals
 
 No link, no signal. Every signal needs a public http(s) URL and a date.
+
+These are universal B2B starter signals. Replace the criteria with the events that matter for your product.
 
 Qualification scores each signal out of 100 and keeps the best one:
 

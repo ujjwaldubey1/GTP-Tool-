@@ -14,11 +14,11 @@ export const FIXTURE_DISCOVERY = exaResponse({
     {
       name: "Nova Vault",
       website: "https://www.nova-vault.example/",
-      segment: "web3",
+      segment: "saas",
       source_url: "https://blog.nova-vault.example/mainnet",
       source_date: "2026-12-22",
       icp_fit_score: 88,
-      icp_fit_reasoning: "Fixture: DeFi vault protocol preparing a Solidity mainnet launch.",
+      icp_fit_reasoning: "Fixture: B2B vault product preparing a public launch.",
     },
   ],
 });
@@ -34,14 +34,14 @@ export const FIXTURE_SIGNALS = exaResponse({
     },
     {
       signal_type: "security_hiring",
-      description: "Nova Vault posted a smart contract security engineer role",
+      description: "Nova Vault posted an engineering role",
       source_url: "https://jobs.example/nova-vault-security",
       signal_date: "2026-12-10",
       evidence_kind: "reported",
     },
     {
       signal_type: "leadership_post",
-      description: "Founder mentioned audit readiness",
+      description: "Founder mentioned a public launch plan",
       signal_date: "2026-12-20",
       evidence_kind: "inferred",
     },

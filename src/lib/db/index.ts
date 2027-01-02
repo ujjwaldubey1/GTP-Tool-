@@ -25,6 +25,20 @@ export type {
   EnrichmentCacheRow,
   WorkspaceSecretRow,
   ApiUsageLog,
+  WorkspaceVoiceSettingsRow,
+  VoiceExampleRow,
+  WorkspaceSendSettingsRow,
+  Sequence,
+  SequenceStep,
+  SenderInbox,
+  DomainHealthCheck,
+  CrmSyncLink,
+  User,
+  Session,
+  WorkspaceMember,
+  WorkspacePlan,
+  BrainDocument,
+  BrainDocumentRevision,
 } from "./schema";
 
 export { DEMO_DB_PATH, SANDBOX_DB_PATH };
@@ -75,9 +89,28 @@ export function openStore(dbPath: string = resolveDbPath()): Store {
 
 const globalStore = globalThis as typeof globalThis & { __gtmStore?: Store };
 
+function storeIsUsable(store: Store): boolean {
+  try {
+    return (
+      typeof store.repo.listWorkspaces === "function" &&
+      typeof store.repo.listApiUsageLogs === "function" &&
+      typeof store.repo.listVoiceExamples === "function" &&
+      typeof store.repo.listSequences === "function" &&
+      typeof store.repo.listSenderInboxes === "function" &&
+      typeof store.repo.listCrmSyncLinks === "function" &&
+      typeof store.repo.getUserByEmail === "function" &&
+      typeof store.repo.getBrainDocument === "function" &&
+      typeof store.repo.updateWorkspace === "function" &&
+      store.repo.pingDatabase()
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getStore(): Store {
   const current = globalStore.__gtmStore;
-  if (current && (typeof current.repo.listWorkspaces !== "function" || typeof current.repo.listApiUsageLogs !== "function")) {
+  if (current && !storeIsUsable(current)) {
     try {
       current.close();
     } catch {

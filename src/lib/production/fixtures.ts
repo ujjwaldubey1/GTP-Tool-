@@ -12,8 +12,8 @@ export function seedMondayFixtures(repo: Repository, actor: string, now = new Da
     repo.createPerson({ accountId: account.id, name: person, title, email: `${person.split(" ")[0].toLowerCase()}@${domain}`, emailVerificationStatus: "valid", sourceUrl: `https://${domain}/team` }, ctx);
     return account;
   };
-  for (const f of SANDBOX_FIXTURES) add(f.domain, f.name, "web3", f.person, f.title);
-  add("muted-labs.example", "Muted Labs", "web3", "Eve Fixture", "CTO");
+  for (const f of SANDBOX_FIXTURES) add(f.domain, f.name, "saas", f.person, f.title);
+  add("muted-labs.example", "Muted Labs", "saas", "Eve Fixture", "CTO");
   repo.addSuppression({ type: "domain", value: "muted-labs.example", reason: "fictional opt-out", addedBy: actor }, ctx);
   add("rival-audit.example", "Rival Audit", "audit-firm", "Finn Fixture", "CTO");
 }

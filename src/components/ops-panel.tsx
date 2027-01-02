@@ -186,6 +186,9 @@ export function OpsPanel({ view }: { view: ProductionView }) {
         <div className="grid gap-3 p-4">
           <div className="flex flex-wrap gap-1.5" aria-label="Health status">
             <span className={cn(pill, health.db.reachable ? TONE.green : TONE.red)}>DB {health.db.reachable ? "reachable" : "unreachable"}</span>
+            <span className={cn(pill, health.dbDialect === "postgres" ? TONE.sky : TONE.zinc)}>{health.dbDialect === "postgres" ? "Postgres (Supabase)" : "SQLite (Local)"}</span>
+            <span className={cn(pill, health.hubspot ? TONE.sky : TONE.zinc)}>HubSpot {health.hubspot ? "set" : "not set"}</span>
+            <span className={cn(pill, health.attio ? TONE.sky : TONE.zinc)}>Attio {health.attio ? "set" : "not set"}</span>
             <span className={cn(pill, health.brain.valid ? TONE.green : TONE.red)}>Brain files {health.brain.validFiles}/{health.brain.totalFiles}</span>
             <SendModeBadge live={health.liveSend} />
             {LIVE_PROVIDERS.map(([key, label]) => (

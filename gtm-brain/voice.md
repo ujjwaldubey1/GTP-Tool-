@@ -12,7 +12,7 @@ banned_phrases:
   - synergy
   - revolutionary
   - cutting-edge
-never_pitch: [Site Guard, Agent Shield, Ops Hub]
+never_pitch: []
 examples:
   winning: []
   rejected: []
@@ -20,10 +20,10 @@ examples:
 
 # Voice
 
-Write like an engineer talking to another engineer.
+Write like an operator talking to another operator.
 
 1. Open with one dated, public fact about the prospect.
-2. Connect that fact to one live Knox Labs offer.
+2. Connect that fact to the configured workspace product.
 3. Ask one short, easy question.
 
 ## Rules
@@ -32,7 +32,7 @@ Write like an engineer talking to another engineer.
 - Plain English and no hype.
 - No compliments without a fact behind them.
 - Use only verified claims from `proof.md`.
-- Never present a coming-soon product as available.
+- Never present a coming-soon or do-not-pitch product as available.
 
 ## Examples
 

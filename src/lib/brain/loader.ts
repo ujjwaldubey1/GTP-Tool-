@@ -7,7 +7,7 @@ import { BRAIN_FILES, isBrainFile, type BrainFileName } from "./files";
 import { parseBrainFile, type BrainData, type BrainFile } from "./schemas";
 
 export type BrainOptions = { dir?: string; workspaceId?: string; repo?: Repository; actor?: string; runId?: number | null };
-export type BrainRef = string | Pick<BrainOptions, "dir" | "workspaceId">;
+export type BrainRef = string | BrainOptions;
 
 export type Brain = {
   icp: BrainData<"icp.md">;
@@ -48,9 +48,13 @@ export function brainDir(dir?: string, workspaceId?: string): string {
   return workspaceBrainDir(workspaceId ?? getActiveWorkspaceId());
 }
 
-function resolveBrainRef(ref?: BrainRef): { dir?: string; workspaceId?: string } {
+function resolveBrainRef(ref?: BrainRef): BrainOptions {
   if (typeof ref === "string") return { workspaceId: ref };
   return ref ?? {};
+}
+
+function optionsDir(ref: { dir?: string }): boolean {
+  return !!ref.dir;
 }
 
 export function hashContent(content: string): string {
@@ -75,19 +79,56 @@ function readFile<F extends BrainFileName>(dir: string, filename: F): BrainFile<
   } catch (error) {
     throw new BrainError([`${filename}: ${error instanceof BrainError ? error.message : "could not be read"}`]);
   }
+  return parseContent(filename, content);
+}
+
+function parseContent<F extends BrainFileName>(filename: F, content: string): BrainFile<F> {
   const result = parseBrainFile(filename, content);
   if (!result.ok) throw new BrainError(result.errors.map((e) => `${filename}: ${e}`));
   return result.file;
 }
 
+function optionalRepo(repo?: Repository): Repository | null {
+  if (repo) return repo;
+  try {
+    return getStore().repo;
+  } catch {
+    return null;
+  }
+}
+
+function workspaceFor(options: { dir?: string; workspaceId?: string }): string {
+  return options.workspaceId ?? getActiveWorkspaceId();
+}
+
+/** Disk stays the source of truth when a directory is passed. Otherwise load from the database, then seed from disk. */
+function readBrainContent(filename: BrainFileName, options: BrainOptions = {}): string {
+  if (options.dir) return readRaw(brainDir(options.dir, options.workspaceId), filename);
+  const workspaceId = workspaceFor(options);
+  const repo = optionalRepo(options.repo);
+  const stored = repo?.getBrainDocument(workspaceId, filename);
+  if (stored?.content) return stored.content.replace(/\r\n/g, "\n");
+  const content = readRaw(brainDir(undefined, workspaceId), filename);
+  if (repo) {
+    try {
+      repo.saveBrainDocument(
+        { workspaceId, filename, content, diffSummary: "seeded from disk" },
+        { actor: options.actor ?? (process.env.GTM_OPERATOR?.trim() || "operator"), runId: options.runId ?? null },
+      );
+    } catch {
+      // Disk fallback still serves local development if the seed write fails.
+    }
+  }
+  return content;
+}
+
 export function loadBrain(options: BrainRef = {}): Brain {
   const ref = resolveBrainRef(options);
-  const dir = brainDir(ref.dir, ref.workspaceId);
   const files = {} as Brain["files"];
   const errors: string[] = [];
   for (const filename of BRAIN_FILES) {
     try {
-      files[filename] = readFile(dir, filename);
+      files[filename] = optionsDir(ref) ? readFile(brainDir(ref.dir, ref.workspaceId), filename) : parseContent(filename, readBrainContent(filename, ref));
     } catch (error) {
       if (!(error instanceof BrainError)) throw error;
       errors.push(...error.errors);
@@ -112,10 +153,9 @@ export type BrainFileView = { filename: BrainFileName; content: string; hash: st
 /** Reads every file for the editor, including invalid ones. */
 export function inspectBrain(options: BrainRef = {}): BrainFileView[] {
   const ref = resolveBrainRef(options);
-  const dir = brainDir(ref.dir, ref.workspaceId);
   return BRAIN_FILES.map((filename) => {
     try {
-      const content = readRaw(dir, filename);
+      const content = ref.dir ? readRaw(brainDir(ref.dir, ref.workspaceId), filename) : readBrainContent(filename, ref);
       const result = parseBrainFile(filename, content);
       return { filename, content, hash: hashContent(content), errors: result.ok ? [] : result.errors };
     } catch {
@@ -144,39 +184,46 @@ export function saveBrainFile(filename: string, content: string, options: BrainO
   const result = parseBrainFile(filename, content);
   if (!result.ok) return reject(result.errors);
 
-  const dir = brainDir(options.dir, options.workspaceId);
-  let target: string;
+  const workspaceId = workspaceFor(options);
   let previous: string;
   try {
-    target = filePath(dir, filename);
-    previous = readRaw(dir, filename);
+    previous = options.dir ? readRaw(brainDir(options.dir, options.workspaceId), filename) : readBrainContent(filename, options);
   } catch (error) {
     return reject([error instanceof BrainError ? error.message : `${filename} could not be read`]);
   }
   const before = hashContent(previous);
   if (options.expectedHash !== undefined && options.expectedHash !== before) {
-    return reject([`${filename} changed on disk. Reload it before saving.`]);
+    return reject([`${filename} changed. Reload it before saving.`]);
   }
   const next = result.file.content;
   const after = hashContent(next);
   if (after === before) return { ok: true, filename, hash: after, changed: false };
 
-  const temp = path.join(dir, `.${filename}.${randomUUID()}.tmp`);
-  try {
-    fs.writeFileSync(temp, next, { encoding: "utf8", flag: "wx" });
-    fs.renameSync(temp, target);
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    repo.logFailure(ctx, "brain", "brain_updated", error);
-    return { ok: false, errors: [`could not write ${filename}`] };
+  const dir = brainDir(options.dir, options.workspaceId);
+  let wroteDisk = false;
+  if (options.dir || fs.existsSync(/*turbopackIgnore: true*/ dir)) {
+    const target = filePath(dir, filename);
+    const temp = path.join(dir, `.${filename}.${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temp, next, { encoding: "utf8", flag: "wx" });
+      fs.renameSync(temp, target);
+      wroteDisk = true;
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      if (options.dir) {
+        repo.logFailure(ctx, "brain", "brain_updated", error);
+        return { ok: false, errors: [`could not write ${filename}`] };
+      }
+    }
   }
   try {
+    repo.saveBrainDocument({ workspaceId, filename, content: next, diffSummary: `${filename} ${before.slice(0, 12)} -> ${after.slice(0, 12)}` }, ctx);
     repo.recordDecision(
       { entityType: "brain", action: "brain_updated", outcome: "updated", reason: `updated gtm-brain/${filename}`, details: { filename, before: before.slice(0, 12), after: after.slice(0, 12) } },
       ctx,
     );
   } catch (error) {
-    fs.writeFileSync(target, previous, "utf8");
+    if (wroteDisk) fs.writeFileSync(filePath(dir, filename), previous, "utf8");
     throw error;
   }
   return { ok: true, filename, hash: after, changed: true };
@@ -189,7 +236,7 @@ export function syncSuppressionFromBrain(options: BrainOptions = {}): { added: s
   const { repo, ctx } = context(options);
   let entries: BrainData<"suppression.md">["entries"];
   try {
-    entries = readFile(brainDir(options.dir, options.workspaceId), "suppression.md").data.entries;
+    entries = parseContent("suppression.md", options.dir ? readRaw(brainDir(options.dir, options.workspaceId), "suppression.md") : readBrainContent("suppression.md", options)).data.entries;
   } catch (error) {
     repo.logFailure(ctx, "brain", "suppression.sync", error);
     throw error;

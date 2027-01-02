@@ -13,6 +13,8 @@ export type BrainGeneratorInput = {
   proofs: ProofClaimInput[];
   doNotPitch: string[];
   suppressionDomains: string[];
+  buyingSignals?: string[];
+  personas?: string[];
 };
 
 export type GeneratedBrain = Record<BrainFileName, string>;
@@ -46,6 +48,8 @@ export function generateBrainFiles(input: BrainGeneratorInput): GeneratedBrain {
   const site = proofUrl(input.productUrl) ?? input.productUrl.trim();
   const segments = lines(input.icpSegments);
   const alternatives = lines(input.alternatives);
+  const buyingSignals = lines(input.buyingSignals ?? []);
+  const personaLabels = lines(input.personas ?? []);
   const banned = lines(input.doNotPitch);
   const suppressed = lines(input.suppressionDomains)
     .map((d) => normalizeDomain(d))
@@ -109,7 +113,15 @@ ${product} is live at ${site}. Pitch only capabilities that exist today.
 require_source_url: true
 require_signal_date: true
 signals:
-  - type: launch_or_funding
+${
+  buyingSignals.length
+    ? buyingSignals
+        .map((label, i) => {
+          const id = slugId(label, `signal_${i + 1}`);
+          return `  - type: ${id}\n    rank: ${i + 1}\n    weight: ${Math.max(8, 18 - i * 2)}\n    criteria: ${JSON.stringify(label)}`;
+        })
+        .join("\n")
+    : `  - type: launch_or_funding
     rank: 1
     weight: 18
     criteria: Dated product launch or funding announcement
@@ -129,7 +141,8 @@ signals:
   - type: category_incident
     rank: 5
     weight: 8
-    criteria: Publicly reported incident in the same category
+    criteria: Publicly reported incident in the same category`
+}
 freshness:
   - { max_age_days: 14, timing: 25 }
   - { max_age_days: 30, timing: 15 }
@@ -156,18 +169,28 @@ No link, no signal. Every signal needs a public http(s) URL and a date.
 `,
     "personas.md": `---
 personas:
-  - id: founder
+${
+  personaLabels.length
+    ? personaLabels
+        .map((label) => {
+          const id = slugId(label, "persona");
+          const keywords = [...new Set(label.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1))];
+          return `  - id: ${id}\n    title: ${JSON.stringify(label)}\n    keywords: ${yamlList(keywords.length ? keywords : [id])}\n    cares_about: [workflow fit, proof the product works today]`;
+        })
+        .join("\n")
+    : `  - id: founder
     title: Founder / CEO
     keywords: [founder, ceo, co-founder, cofounder]
     cares_about: [time to value, buyer trust]
-  - id: functional_lead
-    title: Functional lead
-    keywords: [head of, director, vp, lead]
-    cares_about: [workflow fit, proof the product works today]
-  - id: operator
-    title: Operator
-    keywords: [manager, operator, owner]
-    cares_about: [setup time, fewer manual steps]
+  - id: cto
+    title: CTO / VP Engineering
+    keywords: [cto, vp engineering, head of engineering]
+    cares_about: [workflow fit, engineering time]
+  - id: ops_product
+    title: Head of Operations / Product
+    keywords: [head of operations, head of product, product lead]
+    cares_about: [setup time, fewer manual steps]`
+}
 ---
 
 # Buyer personas

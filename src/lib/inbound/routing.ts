@@ -24,12 +24,7 @@ export const PERSONAL_EMAIL_DOMAINS = [
   "aol.com",
 ] as const;
 
-export const DEFAULT_OWNERS: InboundOwners = { default: "Ujjwal Dubey", security: "Sanil Almeida", fallback: "Ujjwal Dubey" };
-
-/** Maps gtm-brain/icp.md segment ids onto routing buckets. */
-const WEB3_SEGMENTS = ["web3_contracts", "web3_smart_contracts", "pre_launch"];
-const SECURITY_SEGMENTS = ["fintech_saas", "enterprise_security"];
-const SECURITY_SIGNALS = /\b(fintech|saas|payments?|banking|pen ?test(ing)?|penetration test(ing)?|post[- ]quantum|pqc)\b/i;
+export const DEFAULT_OWNERS: InboundOwners = { default: "Workspace Owner", security: "Workspace Owner", fallback: "Workspace Owner" };
 
 export function isPersonalEmailDomain(domain: string): boolean {
   const key = normalizeDomain(domain);
@@ -66,7 +61,9 @@ export function fallbackDecision(reason: string, owners: InboundOwners = DEFAULT
 
 export function routeInboundLead(context: RoutingContext, brain: Brain | null): RoutingDecision {
   const owners = context.owners ?? DEFAULT_OWNERS;
-  const fallback = (reason: string) => fallbackDecision(reason, owners);
+  const workspaceOwner = context.defaultOwner?.trim();
+  const assigned = isNamedApprover(workspaceOwner) ? workspaceOwner : owners.default;
+  const fallback = (reason: string) => fallbackDecision(reason, { ...owners, fallback: isNamedApprover(workspaceOwner) ? workspaceOwner : owners.fallback });
 
   if (context.suppressionReason) return fallback(`suppressed, manual review required: ${context.suppressionReason}`);
   if (isPersonalEmailDomain(context.domain) || context.enrichmentStatus === "skipped_personal_email") {
@@ -85,17 +82,13 @@ export function routeInboundLead(context: RoutingContext, brain: Brain | null): 
 
   const segment = findSegment({ segment: e.segment }, brain) ?? brain.icp.segments.find((s) => s.id === e.segment);
   const base = { fallbackReason: null, segmentId: segment?.id ?? null, segmentLabel: segment?.label ?? null };
-  const segmentId = segment?.id ?? e.segment ?? "";
+  const offer = segment?.offer && !/\btodo\b/i.test(segment.offer) ? segment.offer : null;
 
-  if (WEB3_SEGMENTS.includes(segmentId)) {
-    return { ...base, route: "web3_audit_priority", owner: owners.default, offer: "Web5 Audit" };
-  }
-  const evidence = [e.segment ?? "", e.fitSummary ?? "", e.signal?.description ?? ""].join(" ");
-  if (SECURITY_SEGMENTS.includes(segmentId) || (!segment && SECURITY_SIGNALS.test(evidence))) {
-    return { ...base, route: "security_review", owner: owners.security, offer: "penetration testing and secure code review" };
+  if (segment) {
+    return { ...base, route: "icp_priority", owner: assigned, offer };
   }
   if ((e.fitScore ?? 0) >= INBOUND_LIMITS.highFitScore) {
-    return { ...base, route: "web3_audit_priority", owner: owners.default, offer: "secure code review" };
+    return { ...base, route: "specialist_review", owner: assigned, offer };
   }
-  return { ...base, route: "general_inbound", owner: owners.default, offer: segment ? "secure code review" : null };
+  return { ...base, route: "general_inbound", owner: assigned, offer };
 }

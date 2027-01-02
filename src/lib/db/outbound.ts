@@ -1,4 +1,6 @@
 import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { cancelActiveSequences } from "./sequence-cancel";
+import { applyBounceBreaker, recordInboxSend } from "./deliverability";
 import { NON_HUMAN_APPROVERS, UNSUBSCRIBE_LINE, type ApprovalDecision, type EntityType, type Outcome, type ReplyOutcome, type SendMode } from "../domain/constants";
 import { nowUtc } from "../domain/normalize";
 import { idSchema } from "../domain/validation";
@@ -12,6 +14,7 @@ import {
   people,
   replies,
   sends,
+  sequences,
   suppression,
   type Account,
   type Approval,
@@ -44,7 +47,18 @@ export function withUnsubscribe(body: string): string {
   return `${body}\n\n${UNSUBSCRIBE_LINE}`;
 }
 
-export type SendBlock = "approval_required" | "already_sent" | "suppressed" | "contact_not_eligible" | "not_shortlisted" | "cap_reached";
+export type SendBlock =
+  | "approval_required"
+  | "already_sent"
+  | "suppressed"
+  | "contact_not_eligible"
+  | "not_shortlisted"
+  | "cap_reached"
+  | "inbox_unavailable"
+  | "dns_critical"
+  | "bounce_breaker"
+  | "plan_live_send_disabled"
+  | "plan_quota_exceeded";
 
 export type SendCheck =
   | { ok: true; draft: Draft; approval: Approval; account: Account; person: Person; recipient: string; subject: string; finalBody: string }
@@ -54,7 +68,10 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
   const ws = () => getActiveWorkspaceId();
   const draftById = (t: Reader, id: number) => t.select().from(drafts).where(and(eq(drafts.id, id), eq(drafts.workspaceId, ws()))).get() ?? null;
   const approvalFor = (t: Reader, draftId: number) => t.select().from(approvals).where(and(eq(approvals.draftId, draftId), eq(approvals.workspaceId, ws()))).get() ?? null;
-  const sendFor = (t: Reader, draftId: number) => t.select().from(sends).where(and(eq(sends.draftId, draftId), eq(sends.workspaceId, ws()))).get() ?? null;
+  const sendFor = (t: Reader, draftId: number) =>
+    t.select().from(sends).where(and(eq(sends.draftId, draftId), eq(sends.workspaceId, ws()))).orderBy(sends.id).get() ?? null;
+  const sequenceForDraft = (t: Reader, draftId: number) =>
+    t.select().from(sequences).where(and(eq(sequences.draftId, draftId), eq(sequences.workspaceId, ws()))).get() ?? null;
   const accountById = (t: Reader, id: number) => t.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.workspaceId, ws()))).get() ?? null;
   const personById = (t: Reader, id: number | null) => (id === null ? null : (t.select().from(people).where(and(eq(people.id, id), eq(people.workspaceId, ws()))).get() ?? null));
   const sendsOn = (t: Reader, day: string) => t.select({ n: count() }).from(sends).where(and(eq(sends.workspaceId, ws()), sql`substr(${sends.sentAt}, 1, 10) = ${day}`)).get()?.n ?? 0;
@@ -76,6 +93,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
 
   function check(t: Reader, draftId: number, maxPerDay: number, at: string): SendCheck {
     if (sendFor(t, draftId)) return { ok: false, code: "already_sent", detail: "this draft already has a send" };
+    if (sequenceForDraft(t, draftId)) return { ok: false, code: "already_sent", detail: "this draft is enrolled in a sequence" };
     const draft = draftById(t, draftId);
     const approval = approvalFor(t, draftId);
     if (!draft || draft.status !== "approved" || approval?.decision !== "approved" || !isNamedApprover(approval.approverName)) {
@@ -146,7 +164,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
 
   /** Rechecks every send guard and claims the draft's single send row in one transaction. */
   function claimSend(
-    input: { draftId: number; providerName: string; mode: SendMode; maxPerDay: number },
+    input: { draftId: number; providerName: string; mode: SendMode; maxPerDay: number; senderInboxId?: number | null },
     ctx: Context & { runId: number },
   ): { ok: true; send: Send } | { ok: false; code: SendBlock; detail: string } {
     return mutate(ctx, "send", "send.claim", (tx, log) => {
@@ -172,6 +190,8 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
           status: live ? "failed" : "dry_run_logged",
           errorMessage: live ? SEND_IN_PROGRESS : null,
           sentAt: at,
+          sequenceStepId: null,
+          senderInboxId: input.senderInboxId ?? null,
         })
         .returning()
         .get();
@@ -187,6 +207,7 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
 
   function markSent(tx: Tx, ctx: Context, send: Send) {
     tx.update(drafts).set({ status: "sent" }).where(eq(drafts.id, send.draftId)).run();
+    if (send.senderInboxId) recordInboxSend(tx, send.senderInboxId, send.sentAt);
     writeEvent(tx, ctx, { entityType: "send", entityId: send.id, action: "email.sent", outcome: "completed", details: { reason: `${send.mode} send recorded`, draftId: send.draftId, mode: send.mode } });
   }
 
@@ -250,6 +271,9 @@ export function createOutboundRepository({ db, mutate, writeEvent, findPersonSup
         writeEvent(tx, ctx, { entityType: "send", entityId: send.id, action: "email.hard_bounce", outcome: "held", details: { reason: `hard bounce for ${send.recipientEmail}`, replyId: reply.id } });
         invalidated = send.recipientEmail;
       }
+      const cancelReason = input.outcome === "hard_bounce" ? "bounce" : "reply";
+      cancelActiveSequences(tx, ctx, writeEvent, { personId: person.id, reason: cancelReason });
+      if (input.outcome === "hard_bounce") applyBounceBreaker(tx, ctx, writeEvent, { sendId: send.id, inboxId: send.senderInboxId });
       log({ outcome: "created", entityId: reply.id, details: { reason: `reply ${input.outcome}`, sendId: send.id, draftId: draft.id, replyOutcome: input.outcome } });
       return { ok: true as const, reply, suppressed, invalidated };
     });

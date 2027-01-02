@@ -8,21 +8,42 @@ import { loadInboundView } from "@/lib/inbound/view";
 import { loadProductionView } from "@/lib/production/view";
 import { loadSettingsView } from "@/lib/costs/view";
 import { loadOutboundView } from "@/lib/outbound/view";
+import { loadSequencesView } from "@/lib/outbound/sequences-view";
+import { loadDeliverabilityView } from "@/lib/deliverability/view";
+import { loadCrmSyncView } from "@/lib/crm/view";
 import { getBounceHealth } from "@/lib/enrichment/bounce-health";
 import { isQualifiedForEnrichment } from "@/lib/enrichment/waterfall";
 import { loadProviderConfig, providerReady } from "@/lib/providers";
 import { enrichmentReadiness, loadEnrichmentConfig } from "@/lib/providers/enrichment";
-import { applyActiveWorkspaceFromCookie, getActiveWorkspaceId } from "@/lib/workspace/context";
+import { applyActiveWorkspaceFromCookie, getActiveWorkspaceId, runWithWorkspace } from "@/lib/workspace/context";
 import { activeWorkspace, listWorkspaces } from "@/lib/workspace/service";
+import { requirePageSession } from "@/lib/auth/guard";
+import { isAuthEnabled } from "@/lib/auth/config";
+import { publicUser } from "@/lib/auth/session";
+import { runWithAuth } from "@/lib/auth/als";
 
 export default async function Page({ searchParams }: PageProps<"/">) {
   await connection();
   const { tab } = await searchParams;
   getStore();
+  const auth = await requirePageSession();
   await applyActiveWorkspaceFromCookie();
+  if (auth) {
+    return runWithAuth(
+      { userId: auth.user.id, sessionId: auth.session.id, workspaceId: auth.workspaceId },
+      () => runWithWorkspace(auth.workspaceId, () => renderDashboard(tab, auth)),
+    );
+  }
+  return renderDashboard(tab, auth);
+}
+
+function renderDashboard(tab: string | string[] | undefined, auth: Awaited<ReturnType<typeof requirePageSession>>) {
   const { repo, demo, path } = getStore();
   const workspace = activeWorkspace({ repo });
-  const workspaces = listWorkspaces({ repo }).map((w) => ({ id: w.id, name: w.name, productName: w.productName }));
+  const allowed = auth ? new Set(repo.listWorkspaceMembersForUser(auth.user.id).map((row) => row.workspaceId)) : null;
+  const workspaces = listWorkspaces({ repo })
+    .filter((w) => !allowed || allowed.has(w.id))
+    .map((w) => ({ id: w.id, name: w.name, productName: w.productName }));
   const signals = repo.listSignals();
   const enrichmentConfig = loadEnrichmentConfig();
   const accounts = repo.listAccounts().map((account) => {
@@ -49,10 +70,16 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const readiness = enrichmentReadiness(enrichmentConfig, config.exa.apiKey);
   const brain = inspectBrain();
   const icp = parseBrainFile("icp.md", brain.find((f) => f.filename === "icp.md")!.content);
+  const firstSegment = icp.ok ? icp.file.data.segments[0]?.label : null;
+  const discoverPlaceholder = workspace.onboardingCompleted && firstSegment
+    ? `${firstSegment} hiring engineers 2026`.split(/\s+/).slice(0, 8).join(" ")
+    : "B2B SaaS startups hiring engineers in 2026";
   const drafts = loadDraftsView(repo, demo);
   return (
     <Dashboard
       workspace={workspace}
+      onboardingCompleted={workspace.onboardingCompleted}
+      discoverPlaceholder={discoverPlaceholder}
       workspaces={workspaces}
       activeWorkspaceId={getActiveWorkspaceId()}
       demo={demo}
@@ -70,9 +97,13 @@ export default async function Page({ searchParams }: PageProps<"/">) {
       minScore={icp.ok ? icp.file.data.min_score : null}
       drafts={drafts}
       outbound={loadOutboundView(repo, drafts.drafts, isTestDataset(path))}
+      sequences={loadSequencesView(repo, isTestDataset(path))}
+      deliverability={loadDeliverabilityView(repo)}
       inbound={loadInboundView(repo, isTestDataset(path))}
       production={loadProductionView(repo)}
       settings={loadSettingsView(repo)}
+      crm={loadCrmSyncView(repo)}
+      user={auth ? publicUser(auth.user) : isAuthEnabled() ? null : null}
       initialTab={typeof tab === "string" ? tab : undefined}
     />
   );

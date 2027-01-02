@@ -6,7 +6,7 @@ import { validateDraft } from "../src/lib/drafting/validator";
 import type { ResearchBrief } from "../src/lib/drafting/types";
 import type { Repository, Store } from "../src/lib/db";
 import { runWithWorkspace } from "../src/lib/workspace/context";
-import { createWorkspaceWithBrain, WorkspaceError } from "../src/lib/workspace/service";
+import { completeProductOnboarding, createWorkspaceWithBrain, WorkspaceError } from "../src/lib/workspace/service";
 import { ctx, exampleAccount, memoryStore } from "./helpers";
 
 let store: Store;
@@ -159,5 +159,30 @@ describe("example 5: default workspace compatibility", () => {
     expect(repo.listAccounts()).toHaveLength(1);
     expect(repo.getAccountByDomain("example-protocol.example")?.workspaceId).toBe("default");
     expect(repo.getWorkspace("default")).toMatchObject({ slug: "default", productName: "GTM Agent", name: "Default Workspace" });
+  });
+});
+
+describe("example 6: product onboarding stays on the active workspace", () => {
+  it("updates the named workspace and leaves default unconfigured", () => {
+    create("acme-devtools");
+    const updated = runWithWorkspace("acme-devtools", () =>
+      completeProductOnboarding(
+        {
+          slug: "acme-devtools",
+          name: "Acme Devtools",
+          productName: "Acme Devtools",
+          productUrl: "https://acme-devtools.example",
+          tagline: "Ship internal tools without a six-week setup.",
+          icpSegments: "devtools, platform teams",
+          alternatives: "Spreadsheets, Internal scripts",
+          proofs: [{ claim: "Acme Devtools publishes independent benchmarks.", url: "https://acme-devtools.example/benchmarks" }],
+        },
+        { repo, actor: "test", workspaceId: "acme-devtools" },
+      ),
+    );
+    expect(updated).toMatchObject({ slug: "acme-devtools", productName: "Acme Devtools", onboardingCompleted: true });
+    expect(repo.getWorkspace("default")).toMatchObject({ productName: "GTM Agent", onboardingCompleted: false });
+    expect(repo.getBrainDocument("acme-devtools", "proof.md")?.content).toContain("https://acme-devtools.example/benchmarks");
+    expect(repo.getBrainDocument("default", "proof.md")).toBeNull();
   });
 });

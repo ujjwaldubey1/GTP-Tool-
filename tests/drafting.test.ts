@@ -2,8 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { brainDir, loadBrain } from "../src/lib/brain/loader";
-import { BRAIN_FILES } from "../src/lib/brain/schemas";
+import { loadBrain } from "../src/lib/brain/loader";
 import type { Repository, Store } from "../src/lib/db";
 import type { EmailVerificationStatus } from "../src/lib/domain/constants";
 import { buildResearchBrief, selectPersona, selectProof, verifiedProofs } from "../src/lib/drafting/brief";
@@ -12,7 +11,7 @@ import { AnthropicDraftProvider, buildPrompt, DeterministicDraftProvider, getDra
 import { countWords, splitSentences } from "../src/lib/drafting/text";
 import type { DraftCandidate, DraftGeneratorProvider, DraftRequest, ResearchBrief } from "../src/lib/drafting/types";
 import { validateDraft } from "../src/lib/drafting/validator";
-import { ctx, memoryStore } from "./helpers";
+import { copyTestBrain, ctx, memoryStore } from "./helpers";
 
 let store: Store;
 let repo: Repository;
@@ -23,7 +22,7 @@ beforeEach(() => {
   store = memoryStore();
   repo = store.repo;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gtm-draft-"));
-  for (const f of BRAIN_FILES) fs.copyFileSync(path.join(brainDir(), f), path.join(dir, f));
+  copyTestBrain(dir);
 });
 afterEach(() => {
   store.close();
@@ -125,7 +124,7 @@ describe("example 2: pre-draft gate", () => {
 
     fs.writeFileSync(path.join(dir, "proof.md"), '---\nproof:\n  - id: case_studies\n    status: todo\n    claim: "TODO (verify with founder before outbound)"\ncoming_soon: [Site Guard]\n---\n');
     const none = seed("none.example");
-    expect((await run(none.account.id, llm.provider)).outcomes[0].reason).toMatch(/^no_verified_proof/);
+    expect((await run(none.account.id, llm.provider)).outcomes[0].reason).toMatch(/^product_not_configured/);
     expect(llm.calls).toHaveLength(0);
   });
 
@@ -213,7 +212,7 @@ describe("brief and validator rules", () => {
     const s = seed();
     const brain = loadBrain({ dir });
     expect(verifiedProofs(brain).map((p) => p.id)).not.toContain("case_studies");
-    brain.proof.proof.push({ id: "sneaky", status: "verified", claim: "TODO confirm this", url: "https://www.knoxlabs.io/" });
+    brain.proof.proof.push({ id: "sneaky", status: "verified", claim: "TODO confirm this", url: "https://example-mail.example/" });
     expect(verifiedProofs(brain).map((p) => p.id)).not.toContain("sneaky");
     const proof = selectProof(s.account, s.signal!, selectPersona(s.person, brain), brain)!;
     expect(proof.claim).not.toMatch(/TODO/);
@@ -238,7 +237,7 @@ describe("brief and validator rules", () => {
     expect(ids(good)).toEqual([]);
     expect(ids({ ...good, body: good.body.replaceAll("Nova Vault", "Your team") })).toContain("missing_company");
     expect(ids({ ...good, body: good.body.replace("2026-12-22", "recently") })).toContain("missing_signal");
-    expect(ids({ ...good, citedProofUrl: "https://www.knoxlabs.io/other" })).toContain("proof_url_mismatch");
+    expect(ids({ ...good, citedProofUrl: "https://example-mail.example/other" })).toContain("proof_url_mismatch");
     expect(ids({ ...good, body: good.body.replace(brief.proof.claim.replace(/\.$/, ""), "We cut risk by 80%") })).toEqual(expect.arrayContaining(["unverified_proof", "ungrounded_claim"]));
     expect(ids({ ...good, body: good.body.replace(/\n\n[^\n]+$/, "\n\nTrusted by teams like Acme, want to chat?") })).toContain("ungrounded_claim");
     expect(ids({ ...good, subject: "AgentShield" })).toContain("coming_soon_product");

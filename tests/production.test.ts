@@ -7,8 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as cronGet, POST as cronPost } from "../src/app/api/cron/monday/route";
 import { GET as healthGet } from "../src/app/api/health/route";
 import { POST as webhookPost } from "../src/app/api/webhooks/exa-monitor/route";
-import { brainDir } from "../src/lib/brain/loader";
-import { BRAIN_FILES } from "../src/lib/brain/schemas";
 import { openStore, type Repository, type Store } from "../src/lib/db";
 import { approveDraft } from "../src/lib/outbound/approval";
 import { logReply } from "../src/lib/outbound/replies";
@@ -20,7 +18,7 @@ import { computeAndSaveWeeklyMetrics, isoWeekStart } from "../src/lib/production
 import { mondayRunDoneThisWeek, runMondayLoop } from "../src/lib/production/monday-run";
 import { signExaPayload, verifyCronSecret, verifyExaSignature } from "../src/lib/production/signature";
 import { getFixtureEnrichmentProviders } from "../src/lib/providers/enrichment";
-import { ctx } from "./helpers";
+import { copyTestBrain, ctx } from "./helpers";
 
 let store: Store;
 let repo: Repository;
@@ -32,7 +30,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gtm-prod-"));
-  for (const f of BRAIN_FILES) fs.copyFileSync(path.join(brainDir(), f), path.join(dir, f));
+  copyTestBrain(dir);
   dbPath = path.join(dir, "test.db");
   store = openStore(dbPath);
   repo = store.repo;

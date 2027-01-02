@@ -1,36 +1,23 @@
 ---
 personas:
-  - id: cto
-    title: CTO
-    keywords: [cto, chief technology officer, chief technical officer]
-    cares_about: [shipping safely, engineering time spent on security fixes]
   - id: founder
-    title: Co-Founder / CEO
-    keywords: [co-founder, cofounder, founder, ceo, chief executive officer]
-    stage: early-stage
-    cares_about: [launch readiness, investor and user trust]
-  - id: security_lead
-    title: Head of Security / CISO
-    keywords: [head of security, ciso, chief information security officer, security lead]
-    cares_about: [coverage of code and infrastructure, validated findings]
-  - id: vp_engineering
-    title: VP Engineering
-    keywords: [vp engineering, vp of engineering, head of engineering, engineering director]
-    cares_about: [review speed, fixes engineers can apply]
-  - id: contract_lead
-    title: Lead Smart Contract Engineer
-    keywords: [lead smart contract engineer, smart contract lead, protocol engineer, lead solidity engineer]
-    cares_about: [contract bugs before mainnet, concrete fix suggestions]
+    title: Founder / CEO
+    keywords: [founder, ceo, co-founder, cofounder, chief executive officer]
+    cares_about: [time to value, buyer trust]
+  - id: cto
+    title: CTO / VP Engineering
+    keywords: [cto, chief technology officer, vp engineering, vp of engineering, head of engineering]
+    cares_about: [workflow fit, engineering time]
+  - id: ops_product
+    title: Head of Operations / Product
+    keywords: [head of operations, head of product, director of operations, product lead, vp product]
+    cares_about: [setup time, fewer manual steps]
 ---
 
 # Buyer personas
 
-Target the person closest to the buying signal. Record a public source URL that shows their current role.
+This is a universal B2B starter. Replace titles and keywords with the buyers for your product.
 
-- **CTO:** owns technical risk and the release timeline.
-- **Co-Founder / CEO:** the buyer at early-stage teams without a dedicated security lead.
-- **Head of Security / CISO:** owns security coverage and vendor choice.
-- **VP Engineering:** owns delivery and the review process.
-- **Lead Smart Contract Engineer:** writes and deploys the contracts being reviewed.
+Target the person closest to the buying signal. Record a public source URL that shows their current role.
 
 These are working hypotheses. Revise them as real replies come in.

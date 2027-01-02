@@ -4,8 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "../src/app/api/inbound/route";
-import { brainDir, loadBrain } from "../src/lib/brain/loader";
-import { BRAIN_FILES } from "../src/lib/brain/schemas";
+import { loadBrain } from "../src/lib/brain/loader";
 import { openStore, type Repository, type Store } from "../src/lib/db";
 import { BRIEF_LABELS, formatFiveLineBrief } from "../src/lib/inbound/brief";
 import { DryRunInboundProvider, ExaInboundProvider, getInboundProvider, INBOUND_FIXTURES } from "../src/lib/inbound/enrichment";
@@ -13,7 +12,7 @@ import { DryRunSlackNotifier, getInboundNotifier, SlackWebhookNotifier } from ".
 import { isPersonalEmailDomain, loadInboundConfig, routeInboundLead } from "../src/lib/inbound/routing";
 import { handleInboundSubmission, inboundEmailSchema, type InboundOptions } from "../src/lib/inbound/service";
 import type { InboundEnrichment, InboundEnrichmentProvider, InboundLookupResult } from "../src/lib/inbound/types";
-import { ctx } from "./helpers";
+import { copyTestBrain, ctx } from "./helpers";
 
 const scheduled: (() => Promise<void>)[] = [];
 vi.mock("next/server", () => ({ after: (task: () => Promise<void>) => scheduled.push(task) }));
@@ -28,7 +27,7 @@ const nova = () => structuredClone(INBOUND_FIXTURES["nova-vault.example"]);
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gtm-inbound-"));
-  for (const f of BRAIN_FILES) fs.copyFileSync(path.join(brainDir(), f), path.join(dir, f));
+  copyTestBrain(dir);
   dbPath = path.join(dir, "test.db");
   store = openStore(dbPath);
   repo = store.repo;
@@ -61,7 +60,7 @@ function expectBrief(text: string | null) {
 const eventsFor = (action: string) => repo.listAllEvents().filter((e) => e.action === action);
 
 describe("inbound examples", () => {
-  it("1. saves first, enriches, routes to web3_audit_priority and logs a dry-run brief", async () => {
+  it("1. saves first, enriches, routes to icp_priority and logs a dry-run brief", async () => {
     const { provider, lookup } = mockProvider(async (domain) => {
       expect(domain).toBe("nova-vault.example");
       expect(repo.listInboundLeads()[0].status).toBe("received");
@@ -70,15 +69,15 @@ describe("inbound examples", () => {
     });
     const { lead } = await handleInboundSubmission("  CTO@Nova-Vault.example ", options(provider));
     expect(lookup).toHaveBeenCalledTimes(1);
-    expect(lead).toMatchObject({ email: "cto@nova-vault.example", status: "routed", enrichmentStatus: "success", routeBucket: "web3_audit_priority", assignedOwner: "Ujjwal Dubey", notificationStatus: "dry_run", fallbackReason: null });
+    expect(lead).toMatchObject({ email: "cto@nova-vault.example", status: "routed", enrichmentStatus: "success", routeBucket: "icp_priority", assignedOwner: "Workspace Owner", notificationStatus: "dry_run", fallbackReason: null });
     expect(lead.enrichmentDurationMs).toBeGreaterThanOrEqual(100);
     const lines = expectBrief(lead.briefText);
     expect(lines[0]).toBe("Who: cto@nova-vault.example (verify role manually)");
     expect(lines[1]).toContain("Nova Vault (nova-vault.example)");
     expect(lines[2]).toContain("2026-12-22");
     expect(lines[2]).toContain("https://blog.nova-vault.example/mainnet");
-    expect(lines[3]).toBe("Stack: Solidity, Ethereum");
-    expect(lines[4]).toContain("Ujjwal Dubey");
+    expect(lines[3]).toBe("Stack: TypeScript, PostgreSQL");
+    expect(lines[4]).toContain("Workspace Owner");
     expect(repo.getAccountByDomain("nova-vault.example")?.id).toBe(lead.accountId);
     expect(repo.listRawLogs()[0]).toMatchObject({ operation: "inbound_lookup", response: { source: "mock" } });
     expect(eventsFor("inbound.notification")[0].details).toMatchObject({ status: "dry_run" });
@@ -174,9 +173,9 @@ describe("inbound rules", () => {
     const brain = loadBrain({ dir });
     const route = (patch: Partial<InboundEnrichment>) =>
       routeInboundLead({ email: "a@x.example", domain: "x.example", enrichmentStatus: "success", enrichment: { ...nova(), domain: "x.example", signal: null, fitSummary: null, ...patch }, suppressionReason: null, failureReason: null, owners: config.owners }, brain);
-    expect(route({ segment: "fintech" })).toMatchObject({ route: "security_review", owner: "Sanil Almeida" });
-    expect(route({ segment: "other", fitScore: 75 }).route).toBe("web3_audit_priority");
-    expect(route({ segment: "other", fitScore: 40 })).toMatchObject({ route: "general_inbound", owner: "Ujjwal Dubey" });
+    expect(route({ segment: "fintech" })).toMatchObject({ route: "icp_priority", owner: "Workspace Owner" });
+    expect(route({ segment: "other", fitScore: 75 }).route).toBe("specialist_review");
+    expect(route({ segment: "other", fitScore: 40 })).toMatchObject({ route: "general_inbound", owner: "Workspace Owner" });
     expect(route({ segment: "audit-firm" }).route).toBe("fallback_human");
   });
 
@@ -205,10 +204,10 @@ describe("inbound rules", () => {
 
   it("never mentions coming-soon products and adds CAL_COM_URL", () => {
     const lead = { email: "a@nova-vault.example", domain: "nova-vault.example", receivedAt: now.toISOString(), enrichmentStatus: "success" as const, suppressionFlag: false };
-    const e = { ...nova(), stack: ["Solidity", "Agent Shield"], signal: { ...nova().signal!, description: "Uses Site Guard" } };
-    const brief = formatFiveLineBrief(lead, e, { route: "general_inbound", owner: "Ujjwal Dubey", fallbackReason: null, segmentId: null, segmentLabel: null, offer: "Ops Hub", calComUrl: "https://cal.com/knox/intro" });
+    const e = { ...nova(), stack: ["TypeScript", "Agent Shield"], signal: { ...nova().signal!, description: "Uses Site Guard" } };
+    const brief = formatFiveLineBrief(lead, e, { route: "general_inbound", owner: "Ujjwal Dubey", fallbackReason: null, segmentId: null, segmentLabel: null, offer: "Ops Hub", calComUrl: "https://cal.com/knox/intro", neverPitch: ["Site Guard", "Agent Shield", "Ops Hub"] });
     expect(brief.text).not.toMatch(/Site Guard|Agent Shield|Ops Hub/);
-    expect(brief.stack).toBe("Solidity");
+    expect(brief.stack).toBe("TypeScript");
     expect(brief.next).toContain("https://cal.com/knox/intro");
   });
 
@@ -222,11 +221,11 @@ describe("inbound rules", () => {
   });
 
   it("Exa provider requires a matching domain and a cited source", async () => {
-    const content = { name: "Nova Vault", website: "nova-vault.example", segment: "defi", source_url: "https://nova-vault.example", source_date: "2026-12-20", stack: ["Solidity"], signal_type: "launch_or_funding", signal_description: "Launched", signal_url: "https://uncited.example/x", signal_date: "2026-12-20" };
+    const content = { name: "Nova Vault", website: "nova-vault.example", segment: "saas", source_url: "https://nova-vault.example", source_date: "2026-12-20", stack: ["TypeScript"], signal_type: "launch_or_funding", signal_description: "Launched", signal_url: "https://uncited.example/x", signal_date: "2026-12-20" };
     const search = vi.fn(async () => ({ results: [{ url: "https://nova-vault.example/" }], output: { content } }));
     const provider = new ExaInboundProvider({ search });
     const ok = await provider.lookup("nova-vault.example");
-    expect(ok.enrichment).toMatchObject({ companyName: "Nova Vault", stack: ["Solidity"], signal: null });
+    expect(ok.enrichment).toMatchObject({ companyName: "Nova Vault", stack: ["TypeScript"], signal: null });
     expect((await provider.lookup("other.example")).enrichment).toBeNull();
   });
 

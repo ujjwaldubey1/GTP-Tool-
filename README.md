@@ -1,6 +1,6 @@
-# Knox Labs GTM
+# GTM Agent
 
-A local-first GTM engineering system for Knox Labs. It finds evidence-backed prospects, qualifies them against written rules and queues short drafts that a named person approves before anything is sent.
+A multi-tenant GTM engineering system. It finds evidence-backed prospects, qualifies them against written rules and queues short drafts that a named person approves before anything is sent.
 
 ## Architecture
 
@@ -64,7 +64,7 @@ Copy `.env.example` to `.env.local` and set `EXA_API_KEY`.
 ```bash
 npm run trace:one -- --dry-run                     # fictional fixtures, no API calls
 npm run trace:one -- company.xyz                   # live trace of one domain
-npm run trace:one -- "DeFi protocols launching mainnet Solidity"
+npm run trace:one -- "B2B SaaS startups hiring engineers in 2026"
 ```
 
 In the app, use the Discover panel and the Trace Signals button on an account row. Click an account name to open its signals and raw provider responses.
@@ -145,18 +145,34 @@ Create a search monitor subscribed to `monitor.run.completed` and store its one-
 - **Trigger.dev or Inngest:** a scheduled task that calls `POST /api/cron/monday` with the bearer header.
 - **Hostinger cron:** `0 8 * * 1 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://your-domain/api/cron/monday`, with the secret read from a protected file on the server.
 
+## Authentication and billing
+
+Set `AUTH_ENABLED=true` (the production default). Sign up at `/signup` and sign in at `/login`. The first user owns the existing `default` workspace. Later users get a new workspace.
+
+Public without a session: `/login`, `/signup`, `/inbound`, `POST /api/inbound`, `GET /api/health`, signed Exa and Stripe webhooks, and `Bearer <CRON_SECRET>` cron routes.
+
+Plan quotas live in `workspace_plans` and are enforced before enrichment, drafting and live send. Settings & Costs shows Plan & Usage. Leave `STRIPE_SECRET_KEY` blank to keep dry-run plan changes.
+
 ## Deployment
 
-- **Before exposing the app:** the dashboard and its server actions have no login. Put the app behind authentication, such as a reverse proxy with access control, and leave only `/inbound`, `/api/inbound`, `/api/webhooks/exa-monitor`, `/api/cron/monday` and `/api/health` reachable from outside.
+Production checklist:
+
+1. Copy `.env.example` to `.env.local`. Set `AUTH_ENABLED=true`, `SESSION_SECRET` (or `APP_ENCRYPTION_KEY`), `APP_ENCRYPTION_KEY`, and `CRON_SECRET`.
+2. Run `npm run db:migrate`, then `npm run build` and `npm start` on a host with persistent disk for SQLite and `gtm-brain/`.
+3. Open `/signup` and create the first owner account. Confirm `/` redirects to `/login` when signed out.
+4. Keep `/inbound`, `/api/health`, `/api/webhooks/*` and `/api/cron/*` reachable. Put TLS in front of the app so session cookies can use `Secure`.
+5. Optional: set `DATABASE_URL` for Postgres artifacts, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for the billing stub, and provider keys or workspace BYOK.
+6. `AUTH_ENABLED=false` is only for local legacy tests. Do not use it on a public host.
+
 - **Hostinger or another VPS:** run `npm run build` and `npm start` as one long-running Node process. Keep `GTM_DB_PATH` and `GTM_BRAIN_DIR` on persistent disk and back up the SQLite file.
 - **Vercel:** the cron entry works there, but SQLite files and editable brain files do not persist on serverless functions. Move storage first.
-- **Supabase Postgres migration:** port `src/lib/db/schema.ts` to Drizzle's Postgres types, rewrite the SQLite triggers as Postgres functions, and make the repository async. Callers only use `src/lib/db/`, so the change stays mostly in that folder.
+- **Supabase Postgres:** set pooled `DATABASE_URL` (port 6543) and `DIRECT_URL` (port 5432). Apply `supabase/schema.sql` then `supabase/rls-and-triggers.sql`, or run `npm run db:pg:migrate`. Copy SQLite rows with `npm run db:migrate:sqlite-to-pg`. Brain files can live in `brain_documents`. The local runtime stays on SQLite until the repository is moved to Postgres.
 
 ## Five-minute interview walkthrough
 
 Prepare with `npm run sandbox`, then start the app on that database in PowerShell: `$env:GTM_DB_PATH="data/sandbox.db"; npm run dev`.
 
-1. **0:00 Problem.** Knox Labs sells security work to teams with a public reason to need it now. Show the Workspace tab and the activity log.
+1. **0:00 Problem.** GTM Agent finds teams with a public reason to evaluate the configured product now. Show the Workspace tab and the activity log.
 2. **0:45 Evidence.** Open an account to show its dated, linked signal. Explain "no link, no signal" and suppression first.
 3. **1:30 Rules.** Open the Brain tab and the Qualification tab. Rules live in files and are enforced in code.
 4. **2:15 Drafts and approval.** Show a draft's validator checks, approve it in the Approval Queue and dry-run send it.
@@ -190,11 +206,13 @@ Required header: `name,website,segment,source_url,source_date`
 | `src/lib/outbound/` | Approval, sending, replies and CRM export |
 | `src/lib/inbound/` | Inbound capture, enrichment, routing and briefs |
 | `src/lib/production/` | Webhooks, Monday loop, weekly metrics and health |
-| `src/app/`, `src/components/` | Dashboard and server actions |
+| `src/lib/auth/` | Password hashing, sessions and workspace access checks |
+| `src/lib/billing/` | Plan quotas, dry-run billing and the Stripe webhook stub |
+| `src/app/`, `src/components/` | Dashboard, login, signup and server actions |
 | `scripts/` | Migrate, seed and export commands |
 | `tests/` | Vitest suite |
 | `docs/BUILD_LOG.md` | Decisions and progress |
 
 ## Configuration
 
-Copy `.env.example` to `.env.local` to set `GTM_DB_PATH` or `GTM_OPERATOR`.
+Copy `.env.example` to `.env.local` to set `AUTH_ENABLED`, `GTM_DB_PATH` or `GTM_OPERATOR`.

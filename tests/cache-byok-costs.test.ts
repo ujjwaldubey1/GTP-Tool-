@@ -63,6 +63,7 @@ function seedWorkspace(id: string) {
       tagline: null,
       doNotPitch: [],
       defaultOwner: null,
+      onboardingCompleted: false,
       createdAt: now,
       updatedAt: now,
     },

@@ -6,7 +6,10 @@ import { CRM_COLUMNS, type CrmExportProvider, type CrmRecord, type OutboundOptio
 
 export function buildCrmRecords(repo: Repository): CrmRecord[] {
   const approvals = new Map(repo.listApprovals().map((a) => [a.draftId, a]));
-  const sends = new Map(repo.listSends().map((s) => [s.draftId, s]));
+  const sends = new Map<number, ReturnType<Repository["listSends"]>[number]>();
+  for (const send of [...repo.listSends()].sort((a, b) => a.id - b.id)) {
+    if (!sends.has(send.draftId)) sends.set(send.draftId, send);
+  }
   const latestReply = new Map<number, ReturnType<Repository["listReplies"]>[number]>();
   for (const reply of repo.listReplies()) if (!latestReply.has(reply.sendId)) latestReply.set(reply.sendId, reply);
 

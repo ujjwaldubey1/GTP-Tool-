@@ -45,6 +45,7 @@ export type RoutingContext = {
   suppressionReason: string | null;
   failureReason: string | null;
   owners?: InboundOwners;
+  defaultOwner?: string | null;
 };
 
 export type RoutingDecision = {

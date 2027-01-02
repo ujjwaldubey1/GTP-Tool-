@@ -6,6 +6,8 @@ import { domainAndParents, normalizeDate, normalizeDomain, normalizeUrl } from "
 import { validateSignal } from "../providers/pipeline";
 import { buildWhyNow, scoreSignal } from "../scoring/signals";
 import { verifyExaSignature } from "./signature";
+import { decryptSecret, isEncryptionConfigured } from "../security/crypto";
+import { isWorkspaceSlug } from "../workspace/context";
 
 type Obj = Record<string, unknown>;
 
@@ -61,14 +63,37 @@ function scrub(value: unknown, secret: string): unknown {
   return JSON.parse(JSON.stringify(value).split(secret).join("[redacted]"));
 }
 
+function workspaceWebhookSecret(repo: Repository, workspaceId: string): string | null {
+  if (!isEncryptionConfigured()) return null;
+  const row = repo.getWorkspaceSecretRow(workspaceId, "EXA_MONITOR_WEBHOOK_SECRET");
+  if (!row) return null;
+  try {
+    return decryptSecret(row.encryptedValue).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function payloadWorkspaceId(rawBody: string): string | null {
+  try {
+    const payload = obj(JSON.parse(rawBody));
+    const metadata = { ...obj(payload.metadata), ...obj(obj(payload.data).metadata) };
+    const value = str(payload.workspace_id, payload.workspace, metadata.workspace_id, metadata.workspace);
+    return isWorkspaceSlug(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function processExaMonitorWebhook(rawBody: string, signatureHeader: string | null | undefined, options: WebhookOptions = {}): WebhookResult {
   const repo = options.repo ?? getStore().repo;
-  const secret = (options.secret ?? process.env.EXA_MONITOR_WEBHOOK_SECRET ?? "").trim();
+  const workspaceHint = payloadWorkspaceId(rawBody);
+  const secret = (options.secret ?? workspaceWebhookSecret(repo, workspaceHint ?? "") ?? process.env.EXA_MONITOR_WEBHOOK_SECRET ?? "").trim();
   const now = options.now ?? new Date();
   const base = { actor: ACTOR };
 
   // 1. signature
-  if (!verifyExaSignature(rawBody, signatureHeader, secret, now)) {
+  if (!verifyExaSignature(rawBody, signatureHeader, secret, now) && !verifyExaSignature(rawBody, signatureHeader, process.env.EXA_MONITOR_WEBHOOK_SECRET, now)) {
     const reason = !secret ? "EXA_MONITOR_WEBHOOK_SECRET is not configured" : !signatureHeader?.trim() ? "Exa-Signature header is missing" : "Exa-Signature did not verify";
     if (repo.countInvalidDeliveriesToday() < PRODUCTION_LIMITS.invalidDeliveriesPerDay) {
       repo.recordWebhookDelivery({ deliveryKey: `invalid:${randomUUID()}`, status: "invalid_signature", reason, action: "webhook_signature_invalid" }, base);

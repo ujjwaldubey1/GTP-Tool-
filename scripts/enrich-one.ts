@@ -39,7 +39,7 @@ async function main() {
   try {
     if (dryRun) {
       store.repo.createAccount(
-        { name: "Nova Vault", website: FIXTURE_DOMAIN, segment: "web3", sourceUrl: `https://blog.${FIXTURE_DOMAIN}/mainnet`, sourceDate: "2026-12-22" },
+        { name: "Nova Vault", website: FIXTURE_DOMAIN, segment: "saas", sourceUrl: `https://blog.${FIXTURE_DOMAIN}/mainnet`, sourceDate: "2026-12-22" },
         { actor },
       );
     }

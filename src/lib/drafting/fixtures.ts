@@ -7,7 +7,7 @@ export function seedDraftFixture(repo: Repository, actor: string, fixture = { do
   const ctx = { actor };
   const { domain, name, person, title } = fixture;
   const sourceUrl = `https://blog.${domain}/mainnet`;
-  const account = repo.createAccount({ name, website: domain, segment: "web3", sourceUrl, sourceDate: "2026-12-22" }, ctx).record;
+  const account = repo.createAccount({ name, website: domain, segment: "saas", sourceUrl, sourceDate: "2026-12-22" }, ctx).record;
   if (!account) throw new Error(`could not seed ${domain}`);
   repo.createSignal(
     { accountId: account.id, signalType: "launch_or_funding", description: `${name} announced its mainnet launch for the vault protocol`, sourceUrl, signalDate: "2026-12-22", evidenceKind: "first_hand" },

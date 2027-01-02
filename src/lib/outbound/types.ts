@@ -12,7 +12,7 @@ export type ApprovalResult =
   | { ok: true; approval: Approval; draft: Draft; validation: ValidationResult | null }
   | { ok: false; code: string; detail: string; failures: ValidatorCheck[] };
 
-export type OutboundEmail = { to: string; subject: string; text: string; idempotencyKey: string };
+export type OutboundEmail = { to: string; subject: string; text: string; idempotencyKey: string; from?: string };
 
 export interface SendProvider {
   readonly name: string;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { clearWorkspaceSecretAction, purgeExpiredCacheAction, saveWorkspaceSecretAction } from "@/app/actions";
+import { changeWorkspacePlanAction, clearWorkspaceSecretAction, purgeExpiredCacheAction, saveWorkspaceSecretAction } from "@/app/actions";
 import { pill, TONE } from "@/components/approval-queue";
 import { Panel } from "@/components/outcome-badge";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,59 @@ export function SettingsPanel({ view }: { view: SettingsView }) {
         </div>
       )}
       {message && <p className="text-xs text-muted-foreground">{message}</p>}
+
+      <Panel title="Plan & Usage">
+        <div className="grid gap-3 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium">{view.billing.plan.planTier}</p>
+              <p className="text-xs text-muted-foreground">
+                {view.billing.plan.status} · {view.billing.provider === "stripe" ? "Stripe ready" : "Dry-run billing"} · live send {view.billing.plan.allowLiveSend ? "allowed" : "off"}
+              </p>
+            </div>
+            <div className="flex gap-1.5">
+              {(["free", "byok_pro", "managed_growth"] as const).map((tier) => (
+                <Button
+                  key={tier}
+                  variant={view.billing.plan.planTier === tier ? "default" : "outline"}
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setBusy(tier);
+                    setMessage(null);
+                    void changeWorkspacePlanAction(tier).then((result) => {
+                      setBusy(null);
+                      setMessage(result.ok ? result.message : result.error);
+                    });
+                  }}
+                >
+                  {tier}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {(
+            [
+              ["Enrichments", view.billing.enrichments],
+              ["Drafts", view.billing.drafts],
+              ["Sends", view.billing.sends],
+            ] as const
+          ).map(([label, row]) => (
+            <div key={label}>
+              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                <span>{label}</span>
+                <span className="font-mono">
+                  {row.used}/{row.limit}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className="h-full bg-primary" style={{ width: `${row.limit === 0 ? 0 : Math.min(100, (row.used / row.limit) * 100)}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </Panel>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((card) => (

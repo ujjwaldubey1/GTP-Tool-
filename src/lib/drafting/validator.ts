@@ -48,6 +48,15 @@ export function validateDraft(candidate: DraftCandidate, brief: ResearchBrief, b
   check("word_count_exceeded", "words", wordCount <= maxWords, `${wordCount} / ${maxWords} words`);
   check("sentence_count_exceeded", "sentences", sentenceCount <= maxSentences, `${sentenceCount} / ${maxSentences} sentences`);
 
+  if (brief.voice.noExclamationMarks) {
+    const bang = subject.includes("!") || body.includes("!");
+    check("exclamation_mark_disallowed", "no exclamation marks", !bang, bang ? "subject or body contains !" : "no exclamation marks");
+  }
+  if (brief.voice.lowercaseSubject) {
+    const lower = subject === subject.toLowerCase();
+    check("subject_not_lowercase", "lowercase subject", lower, lower ? "subject is lowercase" : "subject must be lowercase");
+  }
+
   const banned = findBannedPhrases(all, [...new Set([...voice.bannedPhrases, ...brief.voice.bannedPhrases])]);
   check("banned_phrase", "no banned phrases", banned.length === 0, banned.length ? `found ${banned.map((b) => `"${b}"`).join(", ")}` : "none found");
 

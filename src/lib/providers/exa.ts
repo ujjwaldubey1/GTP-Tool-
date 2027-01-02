@@ -39,10 +39,10 @@ export const DISCOVERY_SCHEMA: ExaSearchOptions["outputSchema"] = {
         properties: {
           name: str("Company or protocol name."),
           website: str("Official company website domain, e.g. acme.xyz."),
-          segment: str("One of: web3, ai-agents, fintech, saas, other."),
+          segment: str("ICP segment id or label from the active workspace icp.md, or other."),
           source_url: str("Exact public URL of the page that shows this company matches the query."),
           source_date: str("Publication date of source_url as YYYY-MM-DD. Empty string if unknown."),
-          icp_fit_score: { type: "integer", description: "0-100 fit for a security testing and smart contract audit provider." },
+          icp_fit_score: { type: "integer", description: "0-100 fit for the active workspace product and ICP." },
           icp_fit_reasoning: str("One sentence explaining the fit using only facts from the sources."),
         },
       },
@@ -56,7 +56,7 @@ export const SIGNAL_SCHEMA: ExaSearchOptions["outputSchema"] = {
   properties: {
     signals: {
       type: "array",
-      description: "Recent, dated public events about this specific company that suggest a need for security testing or audits.",
+      description: "Recent, dated public events about this specific company that match the active workspace buying signals.",
       items: {
         type: "object",
         required: ["signal_type", "description", "source_url", "signal_date"],
@@ -83,12 +83,11 @@ const ICP_PROMPT =
 
 const SIGNAL_PROMPT =
   "Find recent public buying signals for the named company only. Categories: " +
-  "contract_deployment (new smart contract deployment, audit need, or public Solidity/Rust/Move repo); " +
-  "launch_or_funding (mainnet, testnet, token launch, exchange listing, grant or funding round); " +
-  "security_hiring (smart contract, blockchain or security engineer job posts); " +
-  "category_incident (recent security incident in the same category or chain, described neutrally); " +
-  "leadership_post (founder or CTO post about security, audits or launch readiness); " +
-  "new_security_leader (new CTO or Head of Security). " +
+  "launch_or_funding (dated product launch or funding round); " +
+  "hiring (hiring surge for the target roles); " +
+  "new_leader (key executive hire in the buying function); " +
+  "leadership_post (public tech-stack, expansion or shipping news); " +
+  "category_incident (recent incident in the same category, described neutrally). " +
   "Only include events with a specific source URL and publication date. Return an empty list if none are found.";
 
 type RawExa = {
@@ -192,7 +191,7 @@ export class ExaSignalProvider extends BaseSignalProvider {
     return this.exa.request(
       "find_signals",
       account.domain,
-      `${account.name} (${account.domain}) recent launch, funding, smart contract, security hiring or leadership news`,
+      `${account.name} (${account.domain}) recent launch, funding, hiring, expansion or leadership news`,
       {
         numResults: MAX_SIGNALS_PER_LOOKUP,
         startPublishedDate: since,

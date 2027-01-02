@@ -2,10 +2,13 @@
 
 import { useState } from "react";
 import { ChevronDownIcon, ExternalLinkIcon, PenLineIcon } from "lucide-react";
-import { generateDraftAction } from "@/app/actions";
+import { generateDraftAction, previewDraftStylesAction, queuePreviewDraftAction } from "@/app/actions";
 import { EmptyState, Panel } from "@/components/outcome-badge";
+import { WritingStylePanel } from "@/components/writing-style-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { STYLE_PRESETS, type StylePreset } from "@/lib/domain/constants";
+import type { StylePreview } from "@/lib/drafting/engine";
 import type { ResearchBrief } from "@/lib/drafting/types";
 import type { DraftRow, DraftsView } from "@/lib/drafting/view";
 import { cn } from "@/lib/utils";
@@ -65,6 +68,7 @@ function DraftCard({ draft, onBrief }: { draft: DraftRow; onBrief: (d: DraftRow)
         <div className="flex flex-wrap items-center gap-1.5">
           {draft.blocked && <span className={cn(pill, RED)}>No longer eligible</span>}
           <ProviderBadge name={draft.providerName} model={draft.modelName} />
+          <span className={cn(pill, SKY)}>{draft.stylePreset}</span>
           <span className={cn(pill, draft.status === "dropped" || draft.status === "rejected" ? RED : draft.status === "pending_review" ? GREEN : SKY)}>{draft.status}</span>
         </div>
       </header>
@@ -120,6 +124,11 @@ export function DraftsPanel({ view }: { view: DraftsView }) {
   const [pending, setPending] = useState<number | "all" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [briefOf, setBriefOf] = useState<DraftRow | null>(null);
+  const [compare, setCompare] = useState<{ personId: number; accountId: number; contact: string } | null>(null);
+  const [left, setLeft] = useState<StylePreset>("direct_founder");
+  const [right, setRight] = useState<StylePreset>("technical_peer");
+  const [previews, setPreviews] = useState<StylePreview[] | null>(null);
+  const [comparing, setComparing] = useState(false);
 
   const group = (d: DraftRow) => (d.status === "pending_review" || d.status === "dropped" ? d.status : "reviewed");
   const count = (s: typeof filter) => view.drafts.filter((d) => group(d) === s).length;
@@ -153,8 +162,42 @@ export function DraftsPanel({ view }: { view: DraftsView }) {
     </div>
   );
 
+  async function runCompare() {
+    if (!compare) return;
+    setComparing(true);
+    setMessage(null);
+    try {
+      const result = await previewDraftStylesAction(compare.accountId, compare.personId, [left, right]);
+      if (!result.ok) setMessage({ ok: false, text: result.error });
+      else setPreviews(result.previews);
+    } catch {
+      setMessage({ ok: false, text: "Preview failed. Check that the local server is running." });
+    } finally {
+      setComparing(false);
+    }
+  }
+
+  async function queueWinner(preset: StylePreset) {
+    if (!compare) return;
+    setPending(compare.personId);
+    try {
+      const r = await queuePreviewDraftAction(compare.accountId, compare.personId, preset);
+      if (!r.ok) setMessage({ ok: false, text: r.error });
+      else {
+        setMessage({ ok: r.pending > 0, text: r.pending ? `Queued ${preset} for review.` : r.reasons.join(" | ") || "Could not queue that style." });
+        setCompare(null);
+        setPreviews(null);
+      }
+    } catch {
+      setMessage({ ok: false, text: "Request failed. Check that the local server is running." });
+    } finally {
+      setPending(null);
+    }
+  }
+
   return (
     <div className="grid gap-4">
+      <WritingStylePanel voice={view.voice} examples={view.examples} />
       <Panel title="Drafts" action={<ProviderBadge name={view.provider.name} model={view.provider.model} />}>
         <div className="grid grid-cols-3 gap-2 p-4">
           {stat("Pending Review", count("pending_review"), "text-emerald-300")}
@@ -187,6 +230,9 @@ export function DraftsPanel({ view }: { view: DraftsView }) {
                 </div>
                 <div className="flex items-center gap-2">
                   <ProviderBadge name={view.provider.name} model={view.provider.model} />
+                  <Button size="sm" variant="outline" disabled={disabled} onClick={() => { setCompare({ personId: t.personId, accountId: t.accountId, contact: t.contact }); setPreviews(null); }}>
+                    Compare Styles
+                  </Button>
                   <Button size="sm" disabled={disabled} onClick={() => generate(t.personId)} aria-label={`Generate Draft for ${t.contact}`}>
                     <PenLineIcon />
                     {pending === t.personId ? "Generating…" : "Generate Draft"}
@@ -218,6 +264,34 @@ export function DraftsPanel({ view }: { view: DraftsView }) {
           {rows.map((d) => <DraftCard key={d.id} draft={d} onBrief={setBriefOf} />)}
         </div>
       )}
+
+      <Dialog open={!!compare} onOpenChange={(o) => { if (!o) { setCompare(null); setPreviews(null); } }}>
+        <DialogContent className="max-w-4xl">
+          <DialogTitle>Compare styles</DialogTitle>
+          <DialogDescription className="text-xs">{compare?.contact}. Previews stay off the Approval Queue until you queue one.</DialogDescription>
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <select aria-label="Left style" value={left} onChange={(e) => setLeft(e.target.value as StylePreset)} className="h-8 rounded-md border bg-background px-2 text-xs">
+              {STYLE_PRESETS.map((id) => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <select aria-label="Right style" value={right} onChange={(e) => setRight(e.target.value as StylePreset)} className="h-8 rounded-md border bg-background px-2 text-xs">
+              {STYLE_PRESETS.map((id) => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <Button size="sm" disabled={comparing} onClick={runCompare}>{comparing ? "Comparing…" : "Preview"}</Button>
+          </div>
+          {previews && (
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {previews.map((preview) => (
+                <article key={preview.preset} className="grid gap-2 rounded-md border p-3">
+                  <p className="text-xs font-medium">{preview.preset} · {preview.validation.ok ? "Valid" : "Invalid"} · {preview.validation.wordCount} words</p>
+                  <p className="text-xs"><span className="text-muted-foreground">Subject </span>{preview.candidate.subject}</p>
+                  <p className="text-[13px] whitespace-pre-wrap">{preview.candidate.body}</p>
+                  <Button size="sm" disabled={!preview.validation.ok || pending !== null} onClick={() => queueWinner(preview.preset)}>Queue this style</Button>
+                </article>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!briefOf} onOpenChange={(o) => !o && setBriefOf(null)}>
         <DialogContent className="top-0 right-0 left-auto flex h-dvh max-w-full translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 sm:max-w-xl">

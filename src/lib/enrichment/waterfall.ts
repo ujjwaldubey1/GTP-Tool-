@@ -12,6 +12,8 @@ import {
 import { guardedFindEmail, guardedFindPeople, guardedVerifyEmail } from "./guarded";
 import type { DnsResolver } from "./prefilter";
 import { isSharedInbox, SHARED_INBOXES } from "./shared-inbox";
+import { checkWorkspacePlanQuota } from "../billing/plans";
+import { getActiveWorkspaceId } from "../workspace/context";
 
 export { getContactability, isSharedInbox, SHARED_INBOXES };
 
@@ -133,6 +135,8 @@ export async function enrichAccountContacts(accountId: number, options: EnrichOp
     repo.recordDecision({ entityType: "account", entityId: account.id, action: "cap_reached", outcome: "held", reason, details: { cap: "MAX_ENRICHMENTS_PER_RUN", limit: budget.limit, used: budget.used } }, preCtx);
     return stop("rejected", reason);
   }
+  const planGate = checkWorkspacePlanQuota(getActiveWorkspaceId(), "enrichment", { repo, actor });
+  if (!planGate.ok) return stop("rejected", planGate.reason);
 
   const ownsRun = options.runId === undefined;
   const runId = options.runId ?? repo.startRun("enrichment", { actor }, { target: account.domain, dryRun: providers.dryRun }).id;

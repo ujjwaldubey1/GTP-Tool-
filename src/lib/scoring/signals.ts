@@ -7,9 +7,16 @@ export const SCORE_MAX = { fit: 40, timing: 25, strength: 20, source: 15 } as co
 export const SIGNAL_TYPE_FIT: Record<SignalType, number> = {
   contract_deployment: 20,
   launch_or_funding: 18,
+  product_launch: 18,
+  funding_round: 18,
   security_hiring: 16,
+  hiring: 16,
+  hiring_surge: 16,
   new_security_leader: 14,
+  new_leader: 14,
+  key_executive_hire: 14,
   leadership_post: 12,
+  stack_expansion: 12,
   category_incident: 8,
 };
 
@@ -22,12 +29,9 @@ export const EVIDENCE_STRENGTH: Record<EvidenceKind, number> = {
 /** Used when an account has no provider ICP score, such as a CSV import. */
 export const DEFAULT_ICP_FIT = 50;
 
-const CODE_HOSTS = ["github.com", "gitlab.com", "etherscan.io", "basescan.org", "arbiscan.io", "solscan.io", "aptoscan.com", "suiscan.xyz"];
-const NEWS_HOSTS = [
-  "coindesk.com", "theblock.co", "decrypt.co", "blockworks.co", "cointelegraph.com",
-  "techcrunch.com", "reuters.com", "bloomberg.com", "fortune.com", "axios.com",
-];
-const SOCIAL_HOSTS = ["x.com", "twitter.com", "linkedin.com", "medium.com", "mirror.xyz", "substack.com", "reddit.com"];
+const CODE_HOSTS = ["github.com", "gitlab.com"];
+const NEWS_HOSTS = ["techcrunch.com", "reuters.com", "bloomberg.com", "fortune.com", "axios.com"];
+const SOCIAL_HOSTS = ["x.com", "twitter.com", "linkedin.com", "medium.com", "substack.com", "reddit.com"];
 
 export type ScoreInput = {
   accountDomain: string;

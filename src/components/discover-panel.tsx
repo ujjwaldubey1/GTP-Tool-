@@ -17,7 +17,7 @@ export type ProviderStatus = {
   maxAccountsPerDiscovery: number;
 };
 
-export function DiscoverPanel({ provider, onOpenAccount }: { provider: ProviderStatus; onOpenAccount: (id: number) => void }) {
+export function DiscoverPanel({ provider, onOpenAccount, placeholder = "B2B SaaS startups hiring engineers in 2026" }: { provider: ProviderStatus; onOpenAccount: (id: number) => void; placeholder?: string }) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<DiscoveryActionResult | null>(null);
   const [rawLog, setRawLog] = useState<ProviderRawLog | null>(null);
@@ -60,7 +60,7 @@ export function DiscoverPanel({ provider, onOpenAccount }: { provider: ProviderS
             aria-label="Discovery query"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="DeFi protocols launching mainnet Solidity 2026"
+            placeholder={placeholder}
             maxLength={200}
           />
           <Button type="submit" disabled={pending || !provider.ready || !valid}>

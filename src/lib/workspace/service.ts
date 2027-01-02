@@ -7,6 +7,7 @@ import { getStore, type Repository, type Workspace } from "../db";
 import { nowUtc, normalizeUrl } from "../domain/normalize";
 import { DEFAULT_WORKSPACE_ID, getActiveWorkspaceId, isWorkspaceSlug, runWithWorkspace, setActiveWorkspaceId } from "./context";
 import { generateBrainFiles, type BrainGeneratorInput, type ProofClaimInput } from "./brain-generator";
+import { ensureWorkspacePlan } from "../billing/plans";
 
 export type CreateWorkspaceInput = {
   slug: string;
@@ -19,10 +20,12 @@ export type CreateWorkspaceInput = {
   proofs?: ProofClaimInput[];
   doNotPitch?: string[] | string;
   suppressionDomains?: string[] | string;
+  buyingSignals?: string[] | string;
+  personas?: string[] | string;
   defaultOwner?: string | null;
 };
 
-export type WorkspaceOptions = { repo?: Repository; actor?: string; brainRoot?: string; switchActive?: boolean };
+export type WorkspaceOptions = { repo?: Repository; actor?: string; brainRoot?: string; switchActive?: boolean; workspaceId?: string };
 
 export class WorkspaceError extends Error {
   constructor(message: string) {
@@ -87,6 +90,8 @@ export function createWorkspaceWithBrain(input: CreateWorkspaceInput, options: W
     proofs: (input.proofs ?? []).filter((p) => p.claim?.trim() || p.url?.trim()),
     doNotPitch: splitList(input.doNotPitch),
     suppressionDomains: splitList(input.suppressionDomains),
+    buyingSignals: splitList(input.buyingSignals),
+    personas: splitList(input.personas),
   };
   for (const proof of generatorInput.proofs) {
     if (!proof.claim.trim() || !normalizeUrl(proof.url)?.startsWith("https://")) {
@@ -109,6 +114,7 @@ export function createWorkspaceWithBrain(input: CreateWorkspaceInput, options: W
     tagline,
     doNotPitch: generatorInput.doNotPitch,
     defaultOwner: input.defaultOwner?.trim() || null,
+    onboardingCompleted: generatorInput.proofs.some((p) => p.claim.trim() && normalizeUrl(p.url)?.startsWith("https://")),
     createdAt: now,
     updatedAt: now,
   };
@@ -123,15 +129,95 @@ export function createWorkspaceWithBrain(input: CreateWorkspaceInput, options: W
   try {
     writeBrainDir(dir, files);
     loadBrain({ dir });
-    runWithWorkspace(slug, () => syncSuppressionFromBrain({ repo, actor, dir, workspaceId: slug }));
+    runWithWorkspace(slug, () => {
+      for (const filename of BRAIN_FILES) {
+        repo.saveBrainDocument({ workspaceId: slug, filename, content: files[filename], diffSummary: "created with workspace" }, { actor });
+      }
+      syncSuppressionFromBrain({ repo, actor, dir, workspaceId: slug });
+    });
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });
     repo.deleteWorkspace(slug);
     throw new WorkspaceError(error instanceof Error ? error.message : "could not write brain files");
   }
 
+  ensureWorkspacePlan(slug, "free", { repo, actor });
   if (options.switchActive !== false) setActiveWorkspaceId(slug);
   return created;
+}
+
+export function completeProductOnboarding(input: CreateWorkspaceInput, options: WorkspaceOptions = {}): Workspace {
+  const repo = repoOf(options);
+  const actor = options.actor ?? (process.env.GTM_OPERATOR?.trim() || "operator");
+  const workspaceId = options.workspaceId ?? getActiveWorkspaceId();
+  const existing = repo.getWorkspace(workspaceId);
+  if (!existing) throw new WorkspaceError(`workspace ${workspaceId} was not found`);
+
+  const productName = String(input.productName ?? "").trim();
+  const productUrl = normalizeUrl(input.productUrl);
+  const tagline = String(input.tagline ?? "").trim();
+  if (!productName) throw new WorkspaceError("product name is required");
+  if (!productUrl || !productUrl.startsWith("https://")) throw new WorkspaceError("product URL must be https");
+  if (!tagline) throw new WorkspaceError("tagline is required");
+
+  const generatorInput: BrainGeneratorInput = {
+    productName,
+    productUrl,
+    tagline,
+    icpSegments: splitList(input.icpSegments),
+    alternatives: splitList(input.alternatives),
+    proofs: (input.proofs ?? []).filter((p) => p.claim?.trim() || p.url?.trim()),
+    doNotPitch: splitList(input.doNotPitch),
+    suppressionDomains: splitList(input.suppressionDomains),
+    buyingSignals: splitList(input.buyingSignals),
+    personas: splitList(input.personas),
+  };
+  for (const proof of generatorInput.proofs) {
+    if (!proof.claim.trim() || !normalizeUrl(proof.url)?.startsWith("https://")) {
+      throw new WorkspaceError("each proof claim needs an exact https URL");
+    }
+  }
+  if (!generatorInput.proofs.length) throw new WorkspaceError("add at least one verified proof claim with an https URL");
+
+  const files = generateBrainFiles(generatorInput);
+  const dir = workspaceBrainDir(workspaceId, options.brainRoot);
+  writeBrainDir(dir, files);
+  loadBrain({ dir });
+  runWithWorkspace(workspaceId, () => {
+    for (const filename of BRAIN_FILES) {
+      repo.saveBrainDocument({ workspaceId, filename, content: files[filename], diffSummary: "completed product onboarding" }, { actor });
+    }
+    syncSuppressionFromBrain({ repo, actor, dir, workspaceId });
+  });
+
+  return repo.updateWorkspace(
+    workspaceId,
+    {
+      name: String(input.name ?? "").trim() || existing.name,
+      productName,
+      productUrl,
+      tagline,
+      doNotPitch: generatorInput.doNotPitch,
+      onboardingCompleted: true,
+    },
+    { actor },
+  );
+}
+
+export function markOnboardingIfConfigured(options: WorkspaceOptions = {}): void {
+  const repo = repoOf(options);
+  const workspaceId = getActiveWorkspaceId();
+  const workspace = repo.getWorkspace(workspaceId);
+  if (!workspace || workspace.onboardingCompleted) return;
+  try {
+    const brain = loadBrain({ repo, workspaceId });
+    const verified = brain.proof.proof.some((item) => item.status === "verified" && "url" in item && !/\btodo\b/i.test(item.claim));
+    if (verified && workspace.productUrl?.startsWith("https://") && workspace.productName.trim()) {
+      repo.updateWorkspace(workspaceId, { onboardingCompleted: true }, { actor: options.actor ?? "operator" });
+    }
+  } catch {
+    // Invalid brain files keep the workspace unconfigured.
+  }
 }
 
 export function switchWorkspace(id: string, options: WorkspaceOptions = {}): Workspace {

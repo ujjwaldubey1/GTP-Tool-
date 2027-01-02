@@ -41,7 +41,7 @@ const candidate = (website: string) => ({
   source_url: "https://news.example/roundup",
   source_date: "2026-12-20",
   icp_fit_score: 80,
-  icp_fit_reasoning: "Ships Solidity contracts.",
+  icp_fit_reasoning: "Hiring engineers for a public launch.",
 });
 
 const mainnet = {
@@ -58,12 +58,12 @@ describe("example 1: discovery skips suppressed domains", () => {
     const { deps, spy } = setup(async () =>
       exaResponse({ accounts: [candidate("HTTPS://WWW.Alpha.example/app"), candidate("suppressed-dex.example"), candidate("beta.example/")] }),
     );
-    const result = await runDiscovery(deps, "DeFi protocols launching mainnet Solidity 2026");
+    const result = await runDiscovery(deps, "B2B SaaS startups hiring engineers 2026");
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect(result.run).toMatchObject({ status: "completed", createdCount: 2, suppressedCount: 1 });
     expect(repo.listAccounts().map((a) => a.domain).sort()).toEqual(["alpha.example", "beta.example"]);
-    expect(repo.getAccountByDomain("alpha.example")).toMatchObject({ icpFitScore: 80, icpFitReasoning: "Ships Solidity contracts." });
+    expect(repo.getAccountByDomain("alpha.example")).toMatchObject({ icpFitScore: 80, icpFitReasoning: "Hiring engineers for a public launch." });
     const [suppressed] = repo.listEvents({ outcome: "suppressed" });
     expect(suppressed.details.domain).toBe("suppressed-dex.example");
 
@@ -74,8 +74,8 @@ describe("example 1: discovery skips suppressed domains", () => {
 
   it("does not duplicate accounts on a rerun", async () => {
     const { deps } = setup(async () => exaResponse({ accounts: [candidate("alpha.example")] }));
-    await runDiscovery(deps, "DeFi protocols launching mainnet Solidity 2026");
-    const again = await runDiscovery(deps, "DeFi protocols launching mainnet Solidity 2026");
+    await runDiscovery(deps, "B2B SaaS startups hiring engineers 2026");
+    const again = await runDiscovery(deps, "B2B SaaS startups hiring engineers 2026");
     expect(again.run).toMatchObject({ createdCount: 0, duplicateCount: 1 });
     expect(repo.listAccounts()).toHaveLength(1);
   });
@@ -154,7 +154,7 @@ describe("example 4: call cap", () => {
     const { deps } = setup(async () => exaResponse({ accounts: ["a", "b", "c"].map((n) => candidate(`${n}.example`)) }), {
       MAX_ACCOUNTS_PER_DISCOVERY: "2",
     });
-    await runDiscovery(deps, "DeFi protocols launching mainnet Solidity 2026");
+    await runDiscovery(deps, "B2B SaaS startups hiring engineers 2026");
     expect(repo.listAccounts()).toHaveLength(2);
     expect(repo.listAllEvents().some((e) => e.action === "cap_reached" && e.details.limit === 2)).toBe(true);
   });

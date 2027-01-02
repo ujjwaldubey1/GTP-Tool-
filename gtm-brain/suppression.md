@@ -1,24 +1,21 @@
 ---
 entries:
   - type: domain
-    value: example-audit-competitor.example
-    reason: "EXAMPLE: direct audit competitor (placeholder)"
-  - type: domain
-    value: example-scanner-competitor.example
-    reason: "EXAMPLE: direct scanner competitor (placeholder)"
+    value: example-competitor.example
+    reason: "EXAMPLE: competitor placeholder on a reserved .example domain"
   - type: domain
     value: example-customer.example
-    reason: "EXAMPLE: existing customer (placeholder)"
+    reason: "EXAMPLE: customer placeholder on a reserved .example domain"
   - type: email
     value: optout@example-person.example
-    reason: "EXAMPLE: opt-out (placeholder)"
+    reason: "EXAMPLE: opt-out placeholder on a reserved .example domain"
 ---
 
 # Suppression
 
-List every domain or email Knox Labs must not contact: competitors, customers and opt-outs.
+List every domain or email this workspace must not contact: competitors, customers and opt-outs.
 
-The entries above are placeholders on reserved `.example` domains. Replace them with real ones confirmed by the founder.
+The entries above are placeholders on reserved `.example` domains. Replace them with real ones confirmed by the operator.
 
 - Entries are copied into the database before every qualification and enrichment run.
 - Entries added in the app are kept.

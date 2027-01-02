@@ -3,8 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { brainDir } from "../src/lib/brain/loader";
-import { BRAIN_FILES } from "../src/lib/brain/schemas";
 import { parseCsv } from "../src/lib/csv";
 import { openStore, type Draft, type Repository, type Store } from "../src/lib/db";
 import { UNSUBSCRIBE_LINE } from "../src/lib/domain/constants";
@@ -17,7 +15,7 @@ import { DryRunSendProvider, getSendProvider, ResendSendProvider } from "../src/
 import { logReply } from "../src/lib/outbound/replies";
 import { sendApprovedDraft } from "../src/lib/outbound/sender";
 import { CRM_COLUMNS, type SendProvider } from "../src/lib/outbound/types";
-import { ctx } from "./helpers";
+import { copyTestBrain, ctx } from "./helpers";
 
 let store: Store;
 let repo: Repository;
@@ -28,7 +26,7 @@ const approver = "Ujjwal Dubey";
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gtm-outbound-"));
-  for (const f of BRAIN_FILES) fs.copyFileSync(path.join(brainDir(), f), path.join(dir, f));
+  copyTestBrain(dir);
   dbPath = path.join(dir, "test.db");
   store = openStore(dbPath);
   repo = store.repo;
@@ -129,9 +127,9 @@ describe("example 2: dry-run send and idempotency", () => {
 
   it("sends the edited text", async () => {
     const draft = await draftFor();
-    expect(approveDraft(draft.id, { approverName: approver, editedSubject: "Nova Vault mainnet" }, opts()).ok).toBe(true);
+    expect(approveDraft(draft.id, { approverName: approver, editedSubject: "nova vault mainnet" }, opts()).ok).toBe(true);
     const result = await send(draft.id);
-    expect(result.ok && result.send.subject).toBe("Nova Vault mainnet");
+    expect(result.ok && result.send.subject).toBe("nova vault mainnet");
   });
 });
 

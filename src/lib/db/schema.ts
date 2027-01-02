@@ -13,11 +13,23 @@ import type { ResearchBrief, ValidatorCheck } from "../drafting/types";
 import {
   ACCOUNT_STATUSES,
   APPROVAL_DECISIONS,
+  CTA_STYLES,
   DRAFT_LIMITS,
   NON_HUMAN_APPROVERS,
+  STYLE_PRESETS,
+  VOICE_EXAMPLE_KINDS,
   REPLY_OUTCOMES,
   SEND_MODES,
   SEND_STATUSES,
+  SEQUENCE_STATUSES,
+  SEQUENCE_STEP_STATUSES,
+  SENDER_INBOX_STATUSES,
+  SENDER_PROVIDER_KINDS,
+  DNS_CHECK_STATUSES,
+  DOMAIN_HEALTH_STATUSES,
+  CRM_SYNC_PROVIDERS,
+  CRM_SYNC_ENTITY_TYPES,
+  CRM_SYNC_STATUSES,
   UNSUBSCRIBE_LINE,
   DRAFT_STATUSES,
   INBOUND_ENRICHMENT_STATUSES,
@@ -38,6 +50,9 @@ import {
   SUPPRESSION_TYPES,
   WEBHOOK_PROVIDERS,
   WEBHOOK_STATUSES,
+  PLAN_TIERS,
+  PLAN_STATUSES,
+  WORKSPACE_ROLES,
 } from "../domain/constants";
 
 function oneOf(column: AnySQLiteColumn, values: readonly string[]): SQL {
@@ -71,6 +86,7 @@ export const workspaces = sqliteTable(
     tagline: text("tagline"),
     doNotPitch: text("do_not_pitch_json", { mode: "json" }).$type<string[]>().notNull().default([]),
     defaultOwner: text("default_owner"),
+    onboardingCompleted: integer("onboarding_completed", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -79,6 +95,7 @@ export const workspaces = sqliteTable(
     check("workspaces_id_slug", sql`${t.id} = ${t.slug}`),
     check("workspaces_name_present", nonBlank(t.name)),
     check("workspaces_product_name_present", nonBlank(t.productName)),
+    check("workspaces_onboarding_completed", sql`${t.onboardingCompleted} IN (0, 1)`),
     check("workspaces_created_at_utc", utcTimestamp(t.createdAt)),
     check("workspaces_updated_at_utc", utcTimestamp(t.updatedAt)),
   ],
@@ -383,6 +400,7 @@ export const drafts = sqliteTable(
     dropReason: text("drop_reason"),
     providerName: text("provider_name").notNull(),
     modelName: text("model_name").notNull(),
+    stylePreset: text("style_preset", { enum: STYLE_PRESETS }).notNull().default("direct_founder"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
@@ -399,6 +417,7 @@ export const drafts = sqliteTable(
     check("drafts_brief_json", sql`${t.researchBrief} IS NULL OR json_valid(${t.researchBrief})`),
     check("drafts_checks_json", sql`${t.validatorChecks} IS NULL OR json_valid(${t.validatorChecks})`),
     check("drafts_created_at_utc", utcTimestamp(t.createdAt)),
+    check("drafts_style_preset_valid", oneOf(t.stylePreset, STYLE_PRESETS)),
     check(
       "drafts_status_consistent",
       sql`(${t.status} = 'dropped' AND ${t.dropReason} IS NOT NULL AND ${nonBlank(t.dropReason)})
@@ -461,9 +480,12 @@ export const sends = sqliteTable(
     status: text("status", { enum: SEND_STATUSES }).notNull(),
     errorMessage: text("error_message"),
     sentAt: text("sent_at").notNull(),
+    sequenceStepId: integer("sequence_step_id"),
+    senderInboxId: integer("sender_inbox_id"),
   },
   (t) => [
-    uniqueIndex("sends_draft_unique").on(t.draftId),
+    uniqueIndex("sends_draft_legacy_unique").on(t.draftId).where(sql`${t.sequenceStepId} IS NULL`),
+    uniqueIndex("sends_sequence_step_unique").on(t.sequenceStepId).where(sql`${t.sequenceStepId} IS NOT NULL`),
     index("sends_sent_at_idx").on(t.sentAt),
     check("sends_mode_valid", oneOf(t.mode, SEND_MODES)),
     check("sends_status_valid", oneOf(t.status, SEND_STATUSES)),
@@ -695,6 +717,390 @@ export const apiUsageLogs = sqliteTable(
   ],
 );
 
+export const workspaceVoiceSettings = sqliteTable(
+  "workspace_voice_settings",
+  {
+    workspaceId: text("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    activePreset: text("active_preset", { enum: STYLE_PRESETS }).notNull().default("direct_founder"),
+    ctaStyle: text("cta_style", { enum: CTA_STYLES }).notNull().default("question_only"),
+    lowercaseSubject: integer("lowercase_subject", { mode: "boolean" }).notNull().default(true),
+    noExclamationMarks: integer("no_exclamation_marks", { mode: "boolean" }).notNull().default(true),
+    maxWords: integer("max_words").notNull().default(54),
+    maxSentences: integer("max_sentences").notNull().default(3),
+    customDirectives: text("custom_directives_json", { mode: "json" }).$type<string[]>().notNull().default([]),
+    extraBannedPhrases: text("extra_banned_phrases_json", { mode: "json" }).$type<string[]>().notNull().default([]),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    check("workspace_voice_settings_preset_valid", oneOf(t.activePreset, STYLE_PRESETS)),
+    check("workspace_voice_settings_cta_valid", oneOf(t.ctaStyle, CTA_STYLES)),
+    check("workspace_voice_settings_max_words", sql`${t.maxWords} BETWEEN 1 AND 75`),
+    check("workspace_voice_settings_max_sentences", sql`${t.maxSentences} BETWEEN 1 AND 4`),
+    check("workspace_voice_settings_directives_json", sql`json_valid(${t.customDirectives})`),
+    check("workspace_voice_settings_banned_json", sql`json_valid(${t.extraBannedPhrases})`),
+    check("workspace_voice_settings_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const voiceExamples = sqliteTable(
+  "voice_examples",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    kind: text("kind", { enum: VOICE_EXAMPLE_KINDS }).notNull(),
+    stylePreset: text("style_preset", { enum: STYLE_PRESETS }).notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    reason: text("reason").notNull(),
+    sourceDraftId: integer("source_draft_id").references(() => drafts.id, { onDelete: "restrict" }),
+    sourceReplyOutcome: text("source_reply_outcome"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("voice_examples_workspace_kind_idx").on(t.workspaceId, t.kind, t.createdAt),
+    uniqueIndex("voice_examples_source_draft_unique").on(t.workspaceId, t.kind, t.sourceDraftId).where(sql`${t.sourceDraftId} IS NOT NULL`),
+    check("voice_examples_kind_valid", oneOf(t.kind, VOICE_EXAMPLE_KINDS)),
+    check("voice_examples_preset_valid", oneOf(t.stylePreset, STYLE_PRESETS)),
+    check("voice_examples_subject_present", nonBlank(t.subject)),
+    check("voice_examples_body_present", nonBlank(t.body)),
+    check("voice_examples_reason_present", nonBlank(t.reason)),
+    check("voice_examples_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const workspaceSendSettings = sqliteTable(
+  "workspace_send_settings",
+  {
+    workspaceId: text("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    autoSendEnabled: integer("auto_send_enabled", { mode: "boolean" }).notNull().default(false),
+    timezone: text("timezone").notNull().default("UTC"),
+    sendWindowStartHour: integer("send_window_start_hour").notNull().default(9),
+    sendWindowEndHour: integer("send_window_end_hour").notNull().default(17),
+    weekdaysOnly: integer("weekdays_only", { mode: "boolean" }).notNull().default(true),
+    minGapSeconds: integer("min_gap_seconds").notNull().default(180),
+    maxSendsPerDay: integer("max_sends_per_day").notNull().default(20),
+    bounceBreakerPaused: integer("bounce_breaker_paused", { mode: "boolean" }).notNull().default(false),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    check("workspace_send_settings_start_hour", sql`${t.sendWindowStartHour} BETWEEN 0 AND 23`),
+    check("workspace_send_settings_end_hour", sql`${t.sendWindowEndHour} BETWEEN 1 AND 24`),
+    check("workspace_send_settings_window_order", sql`${t.sendWindowStartHour} < ${t.sendWindowEndHour}`),
+    check("workspace_send_settings_min_gap", sql`${t.minGapSeconds} BETWEEN 0 AND 86400`),
+    check("workspace_send_settings_daily_cap", sql`${t.maxSendsPerDay} BETWEEN 1 AND 100`),
+    check("workspace_send_settings_timezone_present", nonBlank(t.timezone)),
+    check("workspace_send_settings_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const sequences = sqliteTable(
+  "sequences",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    draftId: integer("draft_id")
+      .notNull()
+      .references(() => drafts.id, { onDelete: "restrict" }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "restrict" }),
+    personId: integer("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "restrict" }),
+    status: text("status", { enum: SEQUENCE_STATUSES }).notNull(),
+    approverName: text("approver_name").notNull(),
+    approvedAt: text("approved_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    senderInboxId: integer("sender_inbox_id"),
+  },
+  (t) => [
+    uniqueIndex("sequences_draft_unique").on(t.draftId),
+    index("sequences_workspace_status_idx").on(t.workspaceId, t.status),
+    index("sequences_person_idx").on(t.workspaceId, t.personId),
+    check("sequences_status_valid", oneOf(t.status, SEQUENCE_STATUSES)),
+    check(
+      "sequences_approver_named",
+      sql`length(trim(${t.approverName})) >= 2 AND lower(trim(${t.approverName})) NOT IN (${sql.raw(NON_HUMAN_APPROVERS.map((n) => `'${n}'`).join(", "))})`,
+    ),
+    check("sequences_approved_at_utc", utcTimestamp(t.approvedAt)),
+    check("sequences_created_at_utc", utcTimestamp(t.createdAt)),
+    check("sequences_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const sequenceSteps = sqliteTable(
+  "sequence_steps",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sequenceId: integer("sequence_id")
+      .notNull()
+      .references(() => sequences.id, { onDelete: "restrict" }),
+    workspaceId: workspaceIdColumn(),
+    stepNumber: integer("step_number").notNull(),
+    delayDays: integer("delay_days").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    scheduledFor: text("scheduled_for").notNull(),
+    status: text("status", { enum: SEQUENCE_STEP_STATUSES }).notNull(),
+    sendId: integer("send_id").references(() => sends.id, { onDelete: "restrict" }),
+    sentAt: text("sent_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("sequence_steps_sequence_number_unique").on(t.sequenceId, t.stepNumber),
+    index("sequence_steps_due_idx").on(t.workspaceId, t.status, t.scheduledFor),
+    check("sequence_steps_number_valid", sql`${t.stepNumber} IN (1, 2, 3)`),
+    check("sequence_steps_delay_valid", sql`${t.delayDays} BETWEEN 0 AND 30`),
+    check("sequence_steps_subject_present", nonBlank(t.subject)),
+    check("sequence_steps_body_present", nonBlank(t.body)),
+    check("sequence_steps_status_valid", oneOf(t.status, SEQUENCE_STEP_STATUSES)),
+    check("sequence_steps_scheduled_for_utc", utcTimestamp(t.scheduledFor)),
+    check("sequence_steps_sent_at_utc", sql`${t.sentAt} IS NULL OR ${utcTimestamp(t.sentAt)}`),
+    check("sequence_steps_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const senderInboxes = sqliteTable(
+  "sender_inboxes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    email: text("email").notNull(),
+    domain: text("domain").notNull(),
+    displayName: text("display_name").notNull(),
+    providerKind: text("provider_kind", { enum: SENDER_PROVIDER_KINDS }).notNull(),
+    status: text("status", { enum: SENDER_INBOX_STATUSES }).notNull(),
+    warmupStartedAt: text("warmup_started_at"),
+    baseDailyCap: integer("base_daily_cap").notNull().default(5),
+    rampStepPerDay: integer("ramp_step_per_day").notNull().default(3),
+    maxDailyCap: integer("max_daily_cap").notNull().default(20),
+    sendsTotal: integer("sends_total").notNull().default(0),
+    hardBouncesTotal: integer("hard_bounces_total").notNull().default(0),
+    lastSentAt: text("last_sent_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("sender_inboxes_workspace_email_unique").on(t.workspaceId, t.email),
+    index("sender_inboxes_workspace_status_idx").on(t.workspaceId, t.status),
+    check("sender_inboxes_email_normalized", sql`${t.email} = lower(trim(${t.email})) AND ${t.email} LIKE '_%@_%._%'`),
+    check("sender_inboxes_domain_normalized", sql`${t.domain} = lower(${t.domain}) AND ${t.domain} LIKE '_%._%' AND ${t.domain} NOT LIKE 'www.%'`),
+    check("sender_inboxes_display_name_present", nonBlank(t.displayName)),
+    check("sender_inboxes_provider_valid", oneOf(t.providerKind, SENDER_PROVIDER_KINDS)),
+    check("sender_inboxes_status_valid", oneOf(t.status, SENDER_INBOX_STATUSES)),
+    check(
+      "sender_inboxes_caps_valid",
+      sql`${t.baseDailyCap} BETWEEN 1 AND 100 AND ${t.rampStepPerDay} BETWEEN 0 AND 100 AND ${t.maxDailyCap} BETWEEN 1 AND 100 AND ${t.baseDailyCap} <= ${t.maxDailyCap}`,
+    ),
+    check("sender_inboxes_counts_valid", sql`${t.sendsTotal} >= 0 AND ${t.hardBouncesTotal} >= 0 AND ${t.hardBouncesTotal} <= ${t.sendsTotal}`),
+    check("sender_inboxes_warmup_utc", sql`${t.warmupStartedAt} IS NULL OR ${utcTimestamp(t.warmupStartedAt)}`),
+    check("sender_inboxes_last_sent_utc", sql`${t.lastSentAt} IS NULL OR ${utcTimestamp(t.lastSentAt)}`),
+    check("sender_inboxes_created_at_utc", utcTimestamp(t.createdAt)),
+    check("sender_inboxes_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const domainHealthChecks = sqliteTable(
+  "domain_health_checks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    domain: text("domain").notNull(),
+    spfStatus: text("spf_status", { enum: DNS_CHECK_STATUSES }).notNull(),
+    spfRecord: text("spf_record"),
+    dmarcStatus: text("dmarc_status", { enum: DNS_CHECK_STATUSES }).notNull(),
+    dmarcPolicy: text("dmarc_policy"),
+    dmarcRecord: text("dmarc_record"),
+    dkimStatus: text("dkim_status", { enum: DNS_CHECK_STATUSES }).notNull(),
+    dkimSelectorMatched: text("dkim_selector_matched"),
+    overallStatus: text("overall_status", { enum: DOMAIN_HEALTH_STATUSES }).notNull(),
+    score: integer("score").notNull(),
+    recommendationsJson: text("recommendations_json", { mode: "json" }).$type<string[]>().notNull(),
+    checkedAt: text("checked_at").notNull(),
+  },
+  (t) => [
+    index("domain_health_checks_workspace_domain_idx").on(t.workspaceId, t.domain, t.checkedAt),
+    check("domain_health_checks_domain_normalized", sql`${t.domain} = lower(${t.domain}) AND ${t.domain} LIKE '_%._%' AND ${t.domain} NOT LIKE 'www.%'`),
+    check("domain_health_checks_spf_status_valid", oneOf(t.spfStatus, DNS_CHECK_STATUSES)),
+    check("domain_health_checks_dmarc_status_valid", oneOf(t.dmarcStatus, DNS_CHECK_STATUSES)),
+    check("domain_health_checks_dkim_status_valid", oneOf(t.dkimStatus, DNS_CHECK_STATUSES)),
+    check("domain_health_checks_overall_valid", oneOf(t.overallStatus, DOMAIN_HEALTH_STATUSES)),
+    check("domain_health_checks_score_valid", sql`${t.score} BETWEEN 0 AND 100`),
+    check("domain_health_checks_recommendations_json", sql`json_valid(${t.recommendationsJson})`),
+    check("domain_health_checks_checked_at_utc", utcTimestamp(t.checkedAt)),
+  ],
+);
+
+export const crmSyncLinks = sqliteTable(
+  "crm_sync_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    provider: text("provider", { enum: CRM_SYNC_PROVIDERS }).notNull(),
+    entityType: text("entity_type", { enum: CRM_SYNC_ENTITY_TYPES }).notNull(),
+    localId: integer("local_id").notNull(),
+    remoteId: text("remote_id").notNull(),
+    remoteStage: text("remote_stage"),
+    status: text("status", { enum: CRM_SYNC_STATUSES }).notNull(),
+    lastError: text("last_error"),
+    lastSyncedAt: text("last_synced_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("crm_sync_links_unique").on(t.workspaceId, t.provider, t.entityType, t.localId),
+    index("crm_sync_links_workspace_idx").on(t.workspaceId, t.provider, t.entityType),
+    check("crm_sync_links_provider_valid", oneOf(t.provider, CRM_SYNC_PROVIDERS)),
+    check("crm_sync_links_entity_valid", oneOf(t.entityType, CRM_SYNC_ENTITY_TYPES)),
+    check("crm_sync_links_local_id_valid", sql`${t.localId} >= 1`),
+    check("crm_sync_links_remote_id_present", nonBlank(t.remoteId)),
+    check("crm_sync_links_status_valid", oneOf(t.status, CRM_SYNC_STATUSES)),
+    check("crm_sync_links_error_consistent", sql`${t.status} <> 'error' OR (${t.lastError} IS NOT NULL AND ${nonBlank(t.lastError)})`),
+    check("crm_sync_links_last_synced_utc", utcTimestamp(t.lastSyncedAt)),
+    check("crm_sync_links_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const users = sqliteTable(
+  "users",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("users_email_unique").on(t.email),
+    check("users_email_lower", sql`${t.email} = lower(${t.email})`),
+    check("users_email_present", nonBlank(t.email)),
+    check("users_name_present", nonBlank(t.name)),
+    check("users_password_hash_present", nonBlank(t.passwordHash)),
+    check("users_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const workspacePlans = sqliteTable(
+  "workspace_plans",
+  {
+    workspaceId: text("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    planTier: text("plan_tier", { enum: PLAN_TIERS }).notNull(),
+    status: text("status", { enum: PLAN_STATUSES }).notNull(),
+    stripeCustomerId: text("stripe_customer_id"),
+    stripeSubscriptionId: text("stripe_subscription_id"),
+    monthlyEnrichmentLimit: integer("monthly_enrichment_limit").notNull(),
+    monthlyDraftLimit: integer("monthly_draft_limit").notNull(),
+    monthlySendLimit: integer("monthly_send_limit").notNull(),
+    allowLiveSend: integer("allow_live_send", { mode: "boolean" }).notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    check("workspace_plans_tier_valid", oneOf(t.planTier, PLAN_TIERS)),
+    check("workspace_plans_status_valid", oneOf(t.status, PLAN_STATUSES)),
+    check("workspace_plans_enrichment_limit", sql`${t.monthlyEnrichmentLimit} >= 0`),
+    check("workspace_plans_draft_limit", sql`${t.monthlyDraftLimit} >= 0`),
+    check("workspace_plans_send_limit", sql`${t.monthlySendLimit} >= 0`),
+    check("workspace_plans_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const workspaceMembers = sqliteTable(
+  "workspace_members",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    role: text("role", { enum: WORKSPACE_ROLES }).notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspace_members_unique").on(t.workspaceId, t.userId),
+    index("workspace_members_user_idx").on(t.userId),
+    check("workspace_members_role_valid", oneOf(t.role, WORKSPACE_ROLES)),
+    check("workspace_members_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    tokenHash: text("token_hash").notNull(),
+    activeWorkspaceId: text("active_workspace_id").references(() => workspaces.id, { onDelete: "restrict" }),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("sessions_token_hash_unique").on(t.tokenHash),
+    index("sessions_user_idx").on(t.userId),
+    check("sessions_token_hash_present", sql`length(trim(${t.tokenHash})) = 64`),
+    check("sessions_expires_at_utc", utcTimestamp(t.expiresAt)),
+    check("sessions_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
+export const BRAIN_DOCUMENT_FILENAMES = ["icp.md", "signals.md", "personas.md", "proof.md", "voice.md", "suppression.md"] as const;
+export type BrainDocumentFilename = (typeof BRAIN_DOCUMENT_FILENAMES)[number];
+
+export const brainDocuments = sqliteTable(
+  "brain_documents",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    filename: text("filename", { enum: BRAIN_DOCUMENT_FILENAMES }).notNull(),
+    content: text("content").notNull(),
+    version: integer("version").notNull().default(1),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("brain_documents_workspace_filename_unique").on(t.workspaceId, t.filename),
+    index("brain_documents_workspace_idx").on(t.workspaceId),
+    check("brain_documents_filename_valid", oneOf(t.filename, BRAIN_DOCUMENT_FILENAMES)),
+    check("brain_documents_content_present", sql`length(${t.content}) > 0`),
+    check("brain_documents_version_valid", sql`${t.version} >= 1`),
+    check("brain_documents_updated_by_present", nonBlank(t.updatedBy)),
+    check("brain_documents_updated_at_utc", utcTimestamp(t.updatedAt)),
+  ],
+);
+
+export const brainDocumentRevisions = sqliteTable(
+  "brain_document_revisions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    workspaceId: workspaceIdColumn(),
+    filename: text("filename", { enum: BRAIN_DOCUMENT_FILENAMES }).notNull(),
+    version: integer("version").notNull(),
+    content: text("content").notNull(),
+    diffSummary: text("diff_summary").notNull(),
+    updatedBy: text("updated_by").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("brain_document_revisions_unique").on(t.workspaceId, t.filename, t.version),
+    index("brain_document_revisions_workspace_idx").on(t.workspaceId, t.filename, t.createdAt),
+    check("brain_document_revisions_filename_valid", oneOf(t.filename, BRAIN_DOCUMENT_FILENAMES)),
+    check("brain_document_revisions_version_valid", sql`${t.version} >= 1`),
+    check("brain_document_revisions_content_present", sql`length(${t.content}) > 0`),
+    check("brain_document_revisions_diff_present", nonBlank(t.diffSummary)),
+    check("brain_document_revisions_updated_by_present", nonBlank(t.updatedBy)),
+    check("brain_document_revisions_created_at_utc", utcTimestamp(t.createdAt)),
+  ],
+);
+
 export const events = sqliteTable(
   "events",
   {
@@ -742,4 +1148,18 @@ export type InboundLead = typeof inboundLeads.$inferSelect;
 export type EnrichmentCacheRow = typeof enrichmentCache.$inferSelect;
 export type WorkspaceSecretRow = typeof workspaceSecrets.$inferSelect;
 export type ApiUsageLog = typeof apiUsageLogs.$inferSelect;
+export type WorkspaceVoiceSettingsRow = typeof workspaceVoiceSettings.$inferSelect;
+export type VoiceExampleRow = typeof voiceExamples.$inferSelect;
+export type WorkspaceSendSettingsRow = typeof workspaceSendSettings.$inferSelect;
+export type Sequence = typeof sequences.$inferSelect;
+export type SequenceStep = typeof sequenceSteps.$inferSelect;
+export type SenderInbox = typeof senderInboxes.$inferSelect;
+export type DomainHealthCheck = typeof domainHealthChecks.$inferSelect;
+export type CrmSyncLink = typeof crmSyncLinks.$inferSelect;
+export type User = typeof users.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
+export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
+export type WorkspacePlan = typeof workspacePlans.$inferSelect;
+export type BrainDocument = typeof brainDocuments.$inferSelect;
+export type BrainDocumentRevision = typeof brainDocumentRevisions.$inferSelect;
 export type EventLogEntry = typeof events.$inferSelect;

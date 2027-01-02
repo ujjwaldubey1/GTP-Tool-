@@ -1,8 +1,11 @@
 import { loadBrain, syncSuppressionFromBrain, type Brain } from "../brain/loader";
 import { getStore, type Account, type Draft, type Person, type Repository, type Run, type Signal } from "../db";
-import type { Outcome } from "../domain/constants";
+import { STYLE_PRESETS, type Outcome, type StylePreset } from "../domain/constants";
+import { getActiveWorkspaceId } from "../workspace/context";
+import { checkWorkspacePlanQuota } from "../billing/plans";
 import { buildResearchBrief, selectTopSignal } from "./brief";
 import { getDraftProvider, loadDraftConfig, readDraftCap } from "./providers";
+import { getWorkspaceVoiceSettings, recentExamples } from "./voice-learning";
 import type { BriefResult, DraftCandidate, DraftGeneratorProvider, GateReason, ResearchBrief, ValidationResult } from "./types";
 import { describeFailures, validateDraft } from "./validator";
 
@@ -13,6 +16,7 @@ export type DraftOptions = {
   provider?: DraftGeneratorProvider;
   maxDrafts?: number;
   now?: Date;
+  stylePreset?: StylePreset;
 };
 
 export type DraftTarget = { accountId: number; personId: number | null };
@@ -45,6 +49,7 @@ const GATE_OUTCOME: Record<GateReason, Outcome> = {
   contact_not_eligible: "held",
   no_link_no_signal: "rejected",
   no_verified_proof: "held",
+  product_not_configured: "held",
   duplicate_opportunity: "duplicate",
 };
 
@@ -55,11 +60,22 @@ function suppressionFor(repo: Repository, account: Account, person: Person | nul
   return email && repo.isEmailSuppressed(email) ? "contact email is suppressed" : null;
 }
 
-export function evaluateTarget(repo: Repository, account: Account, person: Person | null, brain: Brain, now = new Date()): { signal: Signal | null; result: BriefResult } {
+function voiceGate(repo: Repository, stylePreset?: StylePreset) {
+  const workspaceId = getActiveWorkspaceId();
+  const settings = getWorkspaceVoiceSettings(workspaceId, { repo });
+  const examples = recentExamples(workspaceId, { repo });
+  return {
+    settings: stylePreset ? { ...settings, activePreset: stylePreset } : settings,
+    winning: examples.winning.map((e) => ({ subject: e.subject, body: e.body, reason: e.reason })),
+    rejected: examples.rejected.map((e) => ({ subject: e.subject, body: e.body, reason: e.reason })),
+  };
+}
+
+export function evaluateTarget(repo: Repository, account: Account, person: Person | null, brain: Brain, now = new Date(), stylePreset?: StylePreset): { signal: Signal | null; result: BriefResult } {
   const signals = repo.listSignals(account.id);
   const signal = selectTopSignal(account, signals, brain, now);
   const duplicate = !!(person && signal && repo.findActiveDraft(person.id, signal.id, signal.sourceUrl));
-  const result = buildResearchBrief(account, person, signal, brain, { suppressed: suppressionFor(repo, account, person), duplicate, signals, now });
+  const result = buildResearchBrief(account, person, signal, brain, { suppressed: suppressionFor(repo, account, person), duplicate, signals, now, voice: voiceGate(repo, stylePreset) });
   return { signal, result };
 }
 
@@ -116,7 +132,7 @@ async function runDrafts(targets: (repo: Repository) => DraftTarget[], options: 
 
       const base = { accountId: account.id, domain: account.domain, personId: person?.id ?? null };
       const ids = { accountId: account.id, personId: person?.id ?? null };
-      const { signal, result } = evaluateTarget(repo, account, person, brain, now);
+      const { signal, result } = evaluateTarget(repo, account, person, brain, now, options.stylePreset);
 
       if (!result.ok) {
         const reason = `${result.reason}: ${result.detail}`.slice(0, 500);
@@ -145,6 +161,11 @@ async function runDrafts(targets: (repo: Repository) => DraftTarget[], options: 
         outcomes.push({ ...base, status: "skipped", reason: `cap_reached: MAX_DRAFTS_PER_RUN is ${cap}`, draft: null, brief: null, validation: null, attempts: 0 });
         continue;
       }
+      const planGate = checkWorkspacePlanQuota(getActiveWorkspaceId(), "draft", { repo, actor, now });
+      if (!planGate.ok) {
+        outcomes.push({ ...base, status: "skipped", reason: planGate.reason, draft: null, brief: null, validation: null, attempts: 0 });
+        continue;
+      }
       generated++;
 
       const brief = result.brief;
@@ -156,6 +177,7 @@ async function runDrafts(targets: (repo: Repository) => DraftTarget[], options: 
         researchBrief: brief,
         providerName: provider.name,
         modelName: provider.model,
+        stylePreset: brief.voice.stylePreset ?? "direct_founder",
       };
 
       let candidate: DraftCandidate | null = null;
@@ -235,6 +257,51 @@ async function runDrafts(targets: (repo: Repository) => DraftTarget[], options: 
     repo.finishRun({ id: run.id, status: "failed", ...counts }, { actor });
     throw error;
   }
+}
+
+export type StylePreview = {
+  preset: StylePreset;
+  candidate: DraftCandidate;
+  validation: ValidationResult;
+  brief: ResearchBrief;
+};
+
+export type PreviewResult =
+  | { ok: true; previews: StylePreview[] }
+  | { ok: false; reason: string };
+
+/** Ephemeral side-by-side drafts. Does not insert into `drafts`. */
+export async function previewDraftStyles(
+  accountId: number,
+  personId: number,
+  presets: StylePreset[],
+  options: DraftOptions = {},
+): Promise<PreviewResult> {
+  const repo = options.repo ?? getStore().repo;
+  const now = options.now ?? new Date();
+  const brain = loadBrain({ dir: options.brainDir });
+  const provider = options.provider ?? getDraftProvider();
+  const account = repo.getAccount(accountId);
+  const person = repo.getPerson(personId);
+  if (!account) return { ok: false, reason: "account not found" };
+  if (!person || person.accountId !== account.id) return { ok: false, reason: "contact not found" };
+  const chosen = [...new Set(presets)].filter((p): p is StylePreset => STYLE_PRESETS.includes(p));
+  if (chosen.length < 1) return { ok: false, reason: "choose at least one style preset" };
+
+  const previews: StylePreview[] = [];
+  for (const preset of chosen) {
+    const { result } = evaluateTarget(repo, account, person, brain, now, preset);
+    if (!result.ok) return { ok: false, reason: `${result.reason}: ${result.detail}` };
+    const candidate = await provider.generate({ brief: result.brief });
+    const validation = validateDraft(candidate, result.brief, brain);
+    previews.push({ preset, candidate, validation, brief: result.brief });
+  }
+  return { ok: true, previews };
+}
+
+/** Saves one previewed style as a pending_review draft. */
+export function queuePreviewDraft(accountId: number, personId: number, preset: StylePreset, options: DraftOptions = {}): Promise<DraftReport> {
+  return generateDraftForAccount(accountId, { ...options, personId, stylePreset: preset, maxDrafts: 1 });
 }
 
 /** Drafts for one contact, or for every contact at the account. */

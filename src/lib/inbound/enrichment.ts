@@ -14,12 +14,12 @@ export const INBOUND_SCHEMA: ExaSearchOptions["outputSchema"] = {
   properties: {
     name: str("Company or protocol name. Empty string if the company cannot be identified."),
     website: str("Official company website domain."),
-    segment: str("One of: web3, defi, crypto, blockchain, testnet, ai-agents, fintech, saas, payments, audit-firm, other."),
+    segment: str("ICP segment from the active workspace icp.md, or other."),
     source_url: str("Exact public URL of the page identifying this company."),
     source_date: str("Publication date of source_url as YYYY-MM-DD. Empty string if unknown."),
-    icp_fit_score: { type: "integer", description: "0-100 fit for a security testing and smart contract audit provider." },
+    icp_fit_score: { type: "integer", description: "0-100 fit for the active workspace product and ICP." },
     icp_fit_reasoning: str("One sentence using only facts from the sources."),
-    stack: { type: "array", items: { type: "string" }, description: "Programming languages, blockchains and frameworks the sources explicitly name for this company." },
+    stack: { type: "array", items: { type: "string" }, description: "Programming languages, platforms and frameworks the sources explicitly name for this company." },
     signal_type: { type: "string", enum: [...SIGNAL_TYPES, "none"], description: "Category of the most recent relevant public event, or none." },
     signal_description: str("One factual sentence about that event. Empty string if none."),
     signal_url: str("Exact public URL reporting that event. Empty string if none."),
@@ -30,8 +30,8 @@ export const INBOUND_SCHEMA: ExaSearchOptions["outputSchema"] = {
 
 const PROMPT =
   "Identify the company that owns the given domain for the active workspace product. " +
-  "Report only facts stated in the search results. List a language, chain or framework only if a source names it for this company. " +
-  "Include at most one recent dated event: a contract deployment, launch or funding, security hiring, security incident, leadership post or new security leader. " +
+  "Report only facts stated in the search results. List a language, platform or framework only if a source names it for this company. " +
+  "Include at most one recent dated event: a product launch, funding round, hiring surge, executive hire, expansion news or category incident. " +
   "If the company cannot be identified, return empty strings.";
 
 type RawExa = {
@@ -113,12 +113,12 @@ export const INBOUND_FIXTURES: Record<string, InboundEnrichment> = {
   "nova-vault.example": {
     companyName: "Nova Vault",
     domain: "nova-vault.example",
-    segment: "defi",
+    segment: "saas",
     sourceUrl: "https://blog.nova-vault.example/mainnet",
     sourceDate: "2026-12-22",
     fitScore: 88,
-    fitSummary: "DeFi vault protocol preparing its mainnet launch",
-    stack: ["Solidity", "Ethereum"],
+    fitSummary: "B2B vault product preparing a public launch",
+    stack: ["TypeScript", "PostgreSQL"],
     signal: {
       signalType: "launch_or_funding",
       description: "Nova Vault announced its mainnet launch for the vault protocol",

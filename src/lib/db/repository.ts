@@ -58,9 +58,16 @@ import {
 import { getActiveWorkspaceId, runWithWorkspace } from "../workspace/context";
 import type { Connection, Db, Tx } from "./client";
 import { createCostsRepository } from "./costs";
+import { createVoiceRepository } from "./voice";
 import { createInboundRepository } from "./inbound";
 import { createProductionRepository } from "./production";
 import { createOutboundRepository } from "./outbound";
+import { cancelActiveSequences } from "./sequence-cancel";
+import { createSequencesRepository } from "./sequences";
+import { createDeliverabilityRepository } from "./deliverability";
+import { createCrmRepository } from "./crm";
+import { createAuthRepository } from "./auth";
+import { createBrainRepository } from "./brain";
 import {
   accounts,
   drafts,
@@ -110,6 +117,7 @@ export type DraftInput = {
   dropReason?: string | null;
   providerName: string;
   modelName: string;
+  stylePreset?: Draft["stylePreset"];
   outcome: Outcome;
   details?: Record<string, unknown>;
 };
@@ -1012,6 +1020,7 @@ export function createRepository(connection: Connection) {
           dropReason,
           providerName: input.providerName,
           modelName: input.modelName,
+          stylePreset: input.stylePreset ?? "direct_founder",
           createdAt: nowUtc(),
         })
         .returning()
@@ -1074,6 +1083,7 @@ export function createRepository(connection: Connection) {
         .values({ ...data, workspaceId: ws(), createdAt: nowUtc() })
         .returning()
         .get();
+      cancelActiveSequences(tx, ctx, writeEvent, record.type === "email" ? { email: record.value, reason: "suppression" } : { domain: record.value, reason: "suppression" });
       return finish(log, "created", record, `suppressed ${record.type} ${record.value}`, {
         type: record.type,
         value: record.value,
@@ -1100,6 +1110,7 @@ export function createRepository(connection: Connection) {
           continue;
         }
         tx.insert(suppression).values({ ...data, workspaceId: ws(), createdAt: nowUtc() }).run();
+        cancelActiveSequences(tx, ctx, writeEvent, data.type === "email" ? { email: data.value, reason: "suppression" } : { domain: data.value, reason: "suppression" });
         added.push(data.value);
       }
       log({
@@ -1330,6 +1341,29 @@ export function createRepository(connection: Connection) {
     );
   }
 
+  function updateWorkspace(
+    id: string,
+    patch: Partial<Pick<Workspace, "name" | "productName" | "productUrl" | "tagline" | "doNotPitch" | "defaultOwner" | "onboardingCompleted">>,
+    ctx: Context,
+  ): Workspace {
+    return runWithWorkspace(id, () =>
+      mutate(ctx, "brain", "workspace_updated", (tx, log) => {
+        const updated = tx
+          .update(workspaces)
+          .set({ ...patch, updatedAt: nowUtc() })
+          .where(eq(workspaces.id, id))
+          .returning()
+          .get();
+        if (!updated) throw new Error(`workspace ${id} was not found`);
+        log({
+          outcome: "updated",
+          details: { reason: `updated workspace ${updated.slug}`, slug: updated.slug, onboardingCompleted: updated.onboardingCompleted },
+        });
+        return updated;
+      }),
+    );
+  }
+
   function deleteWorkspace(id: string): void {
     if (id === "default") throw new Error("cannot delete the default workspace");
     db.delete(workspaces).where(eq(workspaces.id, id)).run();
@@ -1337,9 +1371,15 @@ export function createRepository(connection: Connection) {
 
   return {
     ...createOutboundRepository({ db, mutate, writeEvent, findPersonSuppression }),
+    ...createSequencesRepository({ db, mutate, writeEvent, findPersonSuppression }),
+    ...createDeliverabilityRepository({ db, mutate, writeEvent }),
+    ...createCrmRepository({ db, mutate }),
+    ...createAuthRepository({ db, mutate }),
+    ...createBrainRepository({ db, mutate }),
     ...createInboundRepository({ db, mutate, writeEvent }),
     ...createProductionRepository({ db, mutate }),
     ...createCostsRepository({ db, mutate }),
+    ...createVoiceRepository({ db, mutate }),
     createAccount,
     updateAccount,
     recordQualification,
@@ -1391,6 +1431,7 @@ export function createRepository(connection: Connection) {
     readPersistedWorkspaceId,
     writePersistedWorkspaceId,
     createWorkspace,
+    updateWorkspace,
     deleteWorkspace,
   };
 }
